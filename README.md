@@ -8,8 +8,8 @@ Team name: buzby
 Our project for the [BirdCLEF 2026](https://www.kaggle.com/competitions/birdclef-2026) Kaggle competition: recognizing
 animal species (234 classes: birds, amphibians, insects, mammals, reptiles) in 5-second windows of field recordings.
 
-Milestones I and II are combined in
-[`Milestone_1.ipynb`](Milestone_1.ipynb):
+Milestone I (Parts 1-2) and Milestone II (Part 3) are combined in
+[`Milestone_2.ipynb`](Milestone_2.ipynb):
 - **Part 1 (Sections 0-6):** data download, exploration and visualization.
 - **Part 2 (Sections 7-12):** training / validation / test inputs and outputs. The inputs are embeddings of 5-second
   windows computed by the frozen, pretrained Google Perch v2 model; the outputs are 0/1 label vectors over the 234 species.
@@ -45,11 +45,9 @@ Accept the competition rules on Kaggle with the same account first. Section 0 ex
 4. Run all cells from top to bottom. The first code cell installs missing packages. The data (~16 GB) is downloaded when not already available.
 5. Part 3 uses the data and embeddings prepared earlier in the same notebook; it saves each training run in a separate results folder.
 
-The Colab badge points to `main/Milestone_1.ipynb`. Until this branch is merged, it opens the previous version;
-to review the pending version in Colab, open the notebook URL from the `Milestone_2` branch instead. After merging, the badge opens the updated notebook.
 
 ## 2. Run locally
-1. Open `Milestone_1.ipynb` in VS Code or Jupyter with a Python 3.12 or 3.13 kernel.
+1. Open `Milestone_2.ipynb` in VS Code or Jupyter with a Python 3.12 or 3.13 kernel.
 2. Run all cells in order. The notebook installs missing packages into that kernel.
 3. Enter your Kaggle token in the hidden prompt, or provide `KAGGLE_API_TOKEN` as an environment variable.
    An optional UTF-8 `.env` file containing `KAGGLE_API_TOKEN=your_token_here` is also supported; never commit this file.
@@ -70,7 +68,7 @@ These are generated outputs, not additional input files needed to run the notebo
 # Repository files
 | File | Description |
 |---|---|
-| `Milestone_1.ipynb` | Combined Milestones I and II: data preparation, Perch features, attention MIL training and evaluation. |
+| `Milestone_2.ipynb` | Combined Milestones I and II: data preparation, Perch features, attention MIL training and evaluation. |
 | `pyproject.toml`, `uv.lock` | Optional repository environment (install with `uv sync`); the notebook installs missing packages itself. |
 | `.gitignore` | Keeps the data, `.env` and virtual environments out of git. |
 | `data/` *(not in git)* | Downloaded competition data, metadata caches, and the prepared dataset in `data/prepared/`. |
