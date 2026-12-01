@@ -61,7 +61,7 @@ Part 2 needs a GPU for the full dataset. To try it on a laptop, set `ALLOW_CPU =
 Pilot runs are for checking the pipeline; a very small dataset may not contain enough independent groups for the Part 3 split.
 
 ## Training outputs
-By default, Part 3 creates a timestamped directory under `data/prepared/attention_mil_runs/`.
+By default, Parts 3–5 use `data/prepared/coursework_hpo_final/`, with a separate directory for each configuration and training seed.
 It saves the model, class mapping, settings, generated split manifests, training history, predictions and evaluation results.
 These are generated outputs, not additional input files needed to run the notebook.
 
@@ -73,3 +73,43 @@ These are generated outputs, not additional input files needed to run the notebo
 | `.gitignore` | Keeps the data, `.env` and virtual environments out of git. |
 | `data/` *(not in git)* | Downloaded competition data, metadata caches, and the prepared dataset in `data/prepared/`. |
 | `.env` *(not in git)* | Your Kaggle token (`KAGGLE_API_TOKEN=...`). |
+
+
+## Hyperparameter optimization (Parts 4–5)
+
+Part 3 provides reusable data loading, model construction, training and evaluation functions and runs the unchanged baseline.
+Part 4 reuses these functions for twelve configurations: the baseline and eleven seeded random samples.
+
+| Hyperparameter | Search space |
+|---|---|
+| Hidden units | 64, 128, 256 |
+| Learning rate | Log-uniform between 0.0003 and 0.003 |
+| Dropout | 0.0, 0.2, 0.4 |
+| Batch size | 8, 16, 32 |
+
+Every configuration receives up to 20 epochs, with early-stopping patience 4. Each checkpoint is selected by minimum validation BCE.
+Configurations are compared by exact validation macro average precision. The data split (seed 42) is generated once and checked with a hash.
+The search seed is 20261130. The initial trials use training seed 42. The top two non-baseline configurations and the baseline are repeated
+with seeds 43 and 44, and the final configuration is selected by the largest mean macro AP across all three seeds. Report the standard deviation
+as well. The final artifact uses seed 42; training seeds are not selected for their best individual result. The complete plan has 18 training runs.
+
+Run the notebook in order. Part 4 reuses the already completed Part 3 baseline in the same results directory. Each search invocation has a
+three-hour time budget. If it pauses, rerun the search cell to continue. To stop gracefully, create an empty `STOP` file inside `HPO_DIR`;
+remove it before resuming. Completed epochs retain model weights and optimizer state. An interrupted partial epoch repeats, and resumed
+random streams need not be bitwise identical to an uninterrupted run. Saved results are checked against the configuration and split.
+
+Outputs include `plan.json`, `environment.json`, `STATUS.json`, `leaderboard.csv`, per-trial learning curves and validation predictions,
+source/species metrics, a search plot, `seed_comparison.csv` and `selection.json`. The latter two appear after the search and seed confirmations
+complete. Failed jobs are logged and retried on a later invocation; incomplete searches do not publish a final winner.
+
+Part 5 is disabled by default (`RUN_FINAL_TEST = False`). After the configuration is frozen and test separation has been reviewed,
+set it to `True` to evaluate the baseline and selected seed-42 checkpoint on training, validation and test examples with dropout disabled.
+The exclusion buffer is not added to the test set. Do not select or retune hyperparameters using test scores. Validation scores from the search
+are development estimates rather than independent test performance. Report applicable limitations when interpreting test results.
+
+The notebook contains all required code. `coursework_hpo.py` contains the same function definitions for local scripted execution;
+the notebook does not import it. Generated data, checkpoints and credentials are not required repository inputs.
+The exact package versions used for a run are saved in `environment.json`; Python 3.12 or 3.13 is recommended for the notebook environment.
+
+Until this development branch is merged, the Colab badge opens the existing `main` version. To review the new notebook before merging,
+open its `hyperparameter-optimization` branch URL in Colab.
