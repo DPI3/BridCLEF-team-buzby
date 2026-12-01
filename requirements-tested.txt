@@ -1,0 +1,15 @@
+# Reference top-level package versions from the verified Python 3.12.3 environment.
+# Optional: use in a dedicated environment, separately from uv sync.
+# This is not a complete OS, GPU-driver or CUDA lockfile.
+tensorflow==2.21.0
+keras==3.13.2
+numpy==2.4.6
+pandas==2.2.3
+scikit-learn==1.6.1
+matplotlib==3.11.2
+librosa==0.11.0
+soundfile==0.13.1
+tinytag==2.3.2
+tqdm==4.70.1
+kagglehub==1.0.3
+ipython==9.18.1

@@ -1,0 +1,101 @@
+{
+  "passed": true,
+  "all_notebook_cells_compile": true,
+  "module_matches_notebook": true,
+  "fresh_process_parts_3_to_5_executed_in_order": true,
+  "notebook_only_code": true,
+  "prepared_part2_data_reused": true,
+  "existing_training_runs_reused": true,
+  "model_weights_training_history_and_selection_unchanged": true,
+  "independent_test_inference_matches": true,
+  "full_audio_download_and_perch_export_rerun": false,
+  "packages": {
+    "tensorflow": "2.21.0",
+    "keras": "3.13.2",
+    "numpy": "2.4.6",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.6.1",
+    "matplotlib": "3.11.2",
+    "librosa": "0.11.0",
+    "soundfile": "0.13.1",
+    "tinytag": "2.3.2",
+    "tqdm": "4.70.1",
+    "kagglehub": "1.0.3",
+    "ipython": "9.18.1"
+  },
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "cell_timings": [
+    {
+      "cell": 50,
+      "seconds": 0.062
+    },
+    {
+      "cell": 52,
+      "seconds": 0.003
+    },
+    {
+      "cell": 54,
+      "seconds": 0.001
+    },
+    {
+      "cell": 56,
+      "seconds": 0.002
+    },
+    {
+      "cell": 58,
+      "seconds": 0.001
+    },
+    {
+      "cell": 60,
+      "seconds": 0.001
+    },
+    {
+      "cell": 62,
+      "seconds": 0.0
+    },
+    {
+      "cell": 64,
+      "seconds": 4.251
+    },
+    {
+      "cell": 67,
+      "seconds": 0.002
+    },
+    {
+      "cell": 69,
+      "seconds": 0.001
+    },
+    {
+      "cell": 71,
+      "seconds": 0.001
+    },
+    {
+      "cell": 73,
+      "seconds": 7.546
+    },
+    {
+      "cell": 76,
+      "seconds": 0.001
+    },
+    {
+      "cell": 78,
+      "seconds": 0.001
+    },
+    {
+      "cell": 80,
+      "seconds": 0.001
+    },
+    {
+      "cell": 82,
+      "seconds": 0.001
+    },
+    {
+      "cell": 84,
+      "seconds": 0.0
+    },
+    {
+      "cell": 86,
+      "seconds": 4.26
+    }
+  ]
+}

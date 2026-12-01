@@ -1,0 +1,8 @@
+{
+  "train_same_examples_and_targets": true,
+  "val_same_examples_and_targets": true,
+  "test_same_examples_and_targets": true,
+  "validation_predictions_match_search": true,
+  "checkpoints_unchanged": true,
+  "test_used_for_selection": false
+}

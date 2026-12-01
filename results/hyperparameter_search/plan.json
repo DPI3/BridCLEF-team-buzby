@@ -1,0 +1,89 @@
+{
+  "configs": [
+    {
+      "hidden_units": 128,
+      "learning_rate": 0.001,
+      "dropout": 0.2,
+      "batch_size": 8
+    },
+    {
+      "hidden_units": 256,
+      "learning_rate": 0.00063086919865319,
+      "dropout": 0.2,
+      "batch_size": 32
+    },
+    {
+      "hidden_units": 128,
+      "learning_rate": 0.000303430954644621,
+      "dropout": 0.4,
+      "batch_size": 16
+    },
+    {
+      "hidden_units": 128,
+      "learning_rate": 0.0009644992868943708,
+      "dropout": 0.2,
+      "batch_size": 32
+    },
+    {
+      "hidden_units": 256,
+      "learning_rate": 0.0019097737583333902,
+      "dropout": 0.2,
+      "batch_size": 32
+    },
+    {
+      "hidden_units": 128,
+      "learning_rate": 0.001193864554716424,
+      "dropout": 0.4,
+      "batch_size": 32
+    },
+    {
+      "hidden_units": 256,
+      "learning_rate": 0.0007226900272033813,
+      "dropout": 0.0,
+      "batch_size": 32
+    },
+    {
+      "hidden_units": 256,
+      "learning_rate": 0.0006863055404553849,
+      "dropout": 0.4,
+      "batch_size": 8
+    },
+    {
+      "hidden_units": 256,
+      "learning_rate": 0.00037899886780548347,
+      "dropout": 0.2,
+      "batch_size": 16
+    },
+    {
+      "hidden_units": 256,
+      "learning_rate": 0.002145118155460251,
+      "dropout": 0.0,
+      "batch_size": 32
+    },
+    {
+      "hidden_units": 128,
+      "learning_rate": 0.0005254427824036199,
+      "dropout": 0.4,
+      "batch_size": 8
+    },
+    {
+      "hidden_units": 256,
+      "learning_rate": 0.000737443897006783,
+      "dropout": 0.0,
+      "batch_size": 8
+    }
+  ],
+  "search_seed": 20261130,
+  "split_seed": 42,
+  "training_seeds": [
+    42,
+    43,
+    44
+  ],
+  "max_epochs": 20,
+  "patience": 4,
+  "checkpoint": "minimum validation BCE",
+  "objective": "mean validation macro AP",
+  "test_used": false,
+  "split_hash": "e9626ea0b126f564d5acc0d1fd2d536563c14c5f9129677330a0ae52a79c22e9"
+}

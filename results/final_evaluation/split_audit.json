@@ -1,0 +1,62 @@
+{
+  "passed": true,
+  "overlaps": [
+    {
+      "left": "train",
+      "right": "val",
+      "identifier": "sample_id",
+      "overlap": 0
+    },
+    {
+      "left": "train",
+      "right": "val",
+      "identifier": "recording_id",
+      "overlap": 0
+    },
+    {
+      "left": "train",
+      "right": "val",
+      "identifier": "audit_group",
+      "overlap": 0
+    },
+    {
+      "left": "train",
+      "right": "test",
+      "identifier": "sample_id",
+      "overlap": 0
+    },
+    {
+      "left": "train",
+      "right": "test",
+      "identifier": "recording_id",
+      "overlap": 0
+    },
+    {
+      "left": "train",
+      "right": "test",
+      "identifier": "audit_group",
+      "overlap": 0
+    },
+    {
+      "left": "val",
+      "right": "test",
+      "identifier": "sample_id",
+      "overlap": 0
+    },
+    {
+      "left": "val",
+      "right": "test",
+      "identifier": "recording_id",
+      "overlap": 0
+    },
+    {
+      "left": "val",
+      "right": "test",
+      "identifier": "audit_group",
+      "overlap": 0
+    }
+  ],
+  "original_test_rows_preserved": true,
+  "excluded_buffer_examples": 14722,
+  "scope": "Held out from this hyperparameter search; metadata-group separation is not a guarantee of geographic independence or historical non-use."
+}

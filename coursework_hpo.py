@@ -699,31 +699,311 @@ def run_search(data, root, hours=3):
         )
 
 
-# %% 5.1 Frozen model evaluation (run only after selection and test audit)
-def final_evaluation(data, root, test_audit_confirmed=False, hours=1):
-    """Compare seed-42 baseline and frozen winner; never select using test scores."""
-    if not test_audit_confirmed:
-        raise ValueError("Review split separation and historical test usage before evaluating.")
+# %% 5.1 Evaluation setup
+def freeze_evaluation_setup(data, root):
+    """Record the validation-selected configuration and immutable checkpoint hashes."""
     root = Path(root)
     selection = json.loads((root / "selection.json").read_text())
     plan = json.loads((root / "plan.json").read_text())
-    deadline = time.monotonic() + hours * 3600
+    if json.loads((root / "STATUS.json").read_text())["phase"] != "complete":
+        raise ValueError("Complete hyperparameter selection before final evaluation.")
+    if plan["split_hash"] != data["split_hash"]:
+        raise ValueError("The evaluation split differs from the search split.")
+    winner = selection["index"]
+    if selection["config"] != plan["configs"][winner] or selection["deployment_seed"] != 42:
+        raise ValueError("The selected configuration or deployment seed changed.")
     output = root / "final_evaluation"
     output.mkdir(exist_ok=True)
-    rows = []
-    for index in sorted(set([0, selection["index"]])):
-        tf.keras.backend.clear_session()
+    models = []
+    for index in sorted(set([0, winner])):
+        run = root / "runs" / f"config_{index:02d}_seed42"
         config = plan["configs"][index]
-        model = tf.keras.models.load_model(
-            root / "runs" / f"config_{index:02d}_seed42" / "best_model.keras", compile=False
+        record = json.loads((run / "result.json").read_text())
+        if (
+            record["config"] != config
+            or record["split_hash"] != data["split_hash"]
+            or record["seed"] != 42
+        ):
+            raise ValueError("Checkpoint provenance does not match the fixed search.")
+        checkpoint = run / "best_model.keras"
+        models.append(
+            dict(
+                index=index,
+                model="Baseline" if index == 0 else "Optimized",
+                config=config,
+                checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+            )
         )
+    setup = dict(
+        models=models,
+        split_hash=data["split_hash"],
+        training_seed=42,
+        threshold=THRESHOLD,
+        selection_sha256=hashlib.sha256((root / "selection.json").read_bytes()).hexdigest(),
+        selection_criterion=selection["criterion"],
+        test_used_for_selection=False,
+    )
+    path = output / "frozen_setup.json"
+    if path.exists() and json.loads(path.read_text()) != setup:
+        raise ValueError("The frozen comparison changed. Do not silently overwrite it.")
+    write_json(path, setup)
+    return setup
+
+
+# %% 5.2 Split verification and class coverage
+def audit_evaluation_split(data, root):
+    """Verify row, recording and metadata-group separation without viewing predictions."""
+    root = Path(root)
+    output = root / "final_evaluation"
+    output.mkdir(exist_ok=True)
+    frames = data["frames"]
+    overlaps = []
+    for split, frame in frames.items():
+        if frame.empty or not frame.sample_id.is_unique:
+            raise ValueError(f"Empty split or repeated sample identifiers: {split}")
+    for left, right in [("train", "val"), ("train", "test"), ("val", "test")]:
+        for column in ["sample_id", "recording_id", "audit_group"]:
+            count = len(set(frames[left][column]) & set(frames[right][column]))
+            overlaps.append(dict(left=left, right=right, identifier=column, overlap=count))
+            if count:
+                raise ValueError(f"Overlap between {left} and {right}: {column}")
+    manifest = pd.read_csv(data["feature_dir"] / "manifest.csv", keep_default_na=False)
+    expected_test = set(manifest.loc[manifest.split.eq("test"), "sample_id"])
+    if set(frames["test"].sample_id) != expected_test:
+        raise ValueError("Test examples differ from the original reserved test set.")
+    excluded = pd.read_csv(root / "excluded_test_connected.csv", keep_default_na=False)
+    if set(excluded.audit_group) & (
+        set(frames["train"].audit_group) | set(frames["val"].audit_group)
+    ):
+        raise ValueError("A test-connected group entered model development.")
+    # Determine metric eligibility from labels, using the same class order for both models.
+    class_index = {name: i for i, name in enumerate(data["classes"])}
+    summary, coverage = [], []
+    for split, frame in frames.items():
+        truth = np.zeros((len(frame), len(class_index)), dtype=np.uint8)
+        for row_index, row in enumerate(frame.itertuples()):
+            for label in set(json.loads(row.primary_labels)) | set(
+                json.loads(row.secondary_labels)
+            ):
+                truth[row_index, class_index[label]] = 1
+        for source in ["all", "audio", "soundscape"]:
+            mask = (
+                np.ones(len(frame), dtype=bool)
+                if source == "all"
+                else frame.source.eq(source).to_numpy()
+            )
+            subset = frame.loc[mask]
+            if subset.empty:
+                continue
+            support = truth[mask].sum(axis=0)
+            summary.append(
+                dict(
+                    split=split,
+                    source=source,
+                    examples=len(subset),
+                    recordings=subset.recording_id.nunique(),
+                    groups=subset.audit_group.nunique(),
+                    windows=int(subset.n_windows.sum()),
+                    ap_eligible_classes=int((support > 0).sum()),
+                    auc_eligible_classes=int(((support > 0) & (support < len(subset))).sum()),
+                )
+            )
+            for i, name in enumerate(data["classes"]):
+                coverage.append(
+                    dict(
+                        split=split,
+                        source=source,
+                        species=name,
+                        positives=int(support[i]),
+                        examples=len(subset),
+                    )
+                )
+    pd.DataFrame(summary).to_csv(output / "split_coverage.csv", index=False)
+    pd.DataFrame(coverage).to_csv(output / "class_coverage.csv", index=False)
+    audit = dict(
+        passed=True,
+        overlaps=overlaps,
+        original_test_rows_preserved=True,
+        excluded_buffer_examples=int((~excluded.sample_id.isin(expected_test)).sum()),
+        scope="Held out from this hyperparameter search; metadata-group separation is not a guarantee of geographic independence or historical non-use.",
+    )
+    write_json(output / "split_audit.json", audit)
+    return pd.DataFrame(summary)
+
+
+# %% 5.3 Predictions and metrics
+def evaluate_frozen_models(data, root, setup, hours=1):
+    """Evaluate saved weights, without training or changing the selected parameters."""
+    root = Path(root)
+    output = root / "final_evaluation"
+    deadline = time.monotonic() + hours * 3600
+    rows = []
+    for entry in setup["models"]:
+        index, config = entry["index"], entry["config"]
+        checkpoint = root / "runs" / f"config_{index:02d}_seed42" / "best_model.keras"
+        if hashlib.sha256(checkpoint.read_bytes()).hexdigest() != entry["checkpoint_sha256"]:
+            raise ValueError("Frozen checkpoint changed.")
+        tf.keras.backend.clear_session()
+        model = tf.keras.models.load_model(checkpoint, compile=False)
         dest = output / f"config_{index:02d}"
         dest.mkdir(exist_ok=True)
         for split in ["train", "val", "test"]:
-            for metrics in evaluate_model(model, data, split, config, 42, dest, root, deadline):
-                rows.append(dict(index=index, split=split, **metrics))
+            check_stop(root, deadline)
+            marker = dest / f"{split}_complete.json"
+            files = [
+                dest / f"{split}_{name}"
+                for name in ["metrics.json", "predictions.npz", "species_metrics.csv"]
+            ]
+            provenance = dict(
+                checkpoint=entry["checkpoint_sha256"],
+                split_hash=data["split_hash"],
+                threshold=THRESHOLD,
+            )
+            write_json(
+                output / "STATUS.json", dict(phase="evaluating", model=entry["model"], split=split)
+            )
+            if marker.exists() and all(path.exists() for path in files):
+                if json.loads(marker.read_text()) != provenance:
+                    raise ValueError("Cached evaluation provenance changed.")
+                metrics = json.loads(files[0].read_text())
+            else:
+                metrics = evaluate_model(model, data, split, config, 42, dest, root, deadline)
+                write_json(marker, provenance)
+            for metric in metrics:
+                rows.append(dict(index=index, model=entry["model"], split=split, **metric))
+            print(f"Evaluated {entry['model']}: {split}", flush=True)
         del model
         gc.collect()
     table = pd.DataFrame(rows)
     table.to_csv(output / "comparison.csv", index=False)
+    write_json(output / "comparison.json", rows)
     return table
+
+
+# %% 5.4 Model comparison
+def plot_final_comparison(table, root, setup):
+    """Plot the fixed comparison; species plots are descriptive, not selection rules."""
+    output = Path(root) / "final_evaluation"
+    order = [entry["model"] for entry in setup["models"]]
+
+    def bar_plot(frame, category, categories, title, filename):
+        fig, ax = plt.subplots(figsize=(8, 4.5))
+        positions = np.arange(len(categories))
+        width = 0.7 / len(order)
+        for j, model_name in enumerate(order):
+            values = (
+                frame[frame.model.eq(model_name)]
+                .set_index(category)
+                .reindex(categories)
+                .macro_average_precision.to_numpy()
+            )
+            bars = ax.bar(
+                positions + (j - (len(order) - 1) / 2) * width, values, width, label=model_name
+            )
+            ax.bar_label(bars, fmt="%.3f", padding=3, fontsize=9)
+        ax.set(
+            xticks=positions,
+            xticklabels=categories,
+            ylim=(0, 1.08),
+            ylabel="Macro average precision",
+            title=title,
+        )
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(output / filename, dpi=160)
+        plt.close(fig)
+
+    bar_plot(
+        table[table.source.eq("all")],
+        "split",
+        ["train", "val", "test"],
+        "Baseline and optimized model: split-level performance",
+        "split_macro_ap.png",
+    )
+    bar_plot(
+        table[table.split.eq("test") & table.source.ne("all")],
+        "source",
+        ["audio", "soundscape"],
+        "Test performance by recording source",
+        "test_source_macro_ap.png",
+    )
+    if len(setup["models"]) == 2:
+        baseline = pd.read_csv(
+            output / "config_00" / "test_species_metrics.csv", dtype={"species": str}
+        )
+        winner = next(entry["index"] for entry in setup["models"] if entry["index"] != 0)
+        optimized = pd.read_csv(
+            output / f"config_{winner:02d}" / "test_species_metrics.csv", dtype={"species": str}
+        )
+        species = baseline.merge(
+            optimized,
+            on=["source", "species"],
+            suffixes=("_baseline", "_optimized"),
+            validate="one_to_one",
+        )
+        if not (species.positives_baseline == species.positives_optimized).all():
+            raise ValueError("Species supports differ between models.")
+        species["ap_difference"] = (
+            species.average_precision_optimized - species.average_precision_baseline
+        )
+        species.to_csv(output / "test_species_comparison.csv", index=False)
+        fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), sharex=True, sharey=True)
+        for ax, source in zip(axes, ["audio", "soundscape"]):
+            subset = species[species.source.eq(source) & species.positives_baseline.gt(0)]
+            for low, color, label in [
+                (False, "#2166ac", "At least 5 positives"),
+                (True, "#e69528", "1–4 positives"),
+            ]:
+                selected = subset.positives_baseline.lt(5) == low
+                ax.scatter(
+                    subset.loc[selected, "average_precision_baseline"],
+                    subset.loc[selected, "average_precision_optimized"],
+                    s=26,
+                    alpha=0.7,
+                    color=color,
+                    label=label,
+                )
+            ax.plot([0, 1], [0, 1], "--", color="gray", linewidth=1)
+            ax.set(
+                title=f"{source}: {len(subset)} eligible species",
+                xlabel="Baseline AP",
+                xlim=(-0.03, 1.03),
+                ylim=(-0.03, 1.03),
+            )
+            ax.legend(fontsize=8, loc="lower right")
+        axes[0].set_ylabel("Optimized AP")
+        fig.suptitle(
+            "Test species comparison (descriptive; positive counts are not independent recordings)"
+        )
+        fig.tight_layout()
+        fig.savefig(output / "test_species_ap.png", dpi=160)
+        plt.close(fig)
+
+
+# %% 5.5 Save and display final results
+def final_evaluation(data, root, test_audit_confirmed=False, hours=1):
+    """Run the frozen protocol after selection; completed splits can be reused."""
+    if not test_audit_confirmed:
+        raise ValueError("Review the evaluation protocol before enabling the final test.")
+    root = Path(root)
+    setup = freeze_evaluation_setup(data, root)
+    coverage = audit_evaluation_split(data, root)
+    try:
+        table = evaluate_frozen_models(data, root, setup, hours=hours)
+        plot_final_comparison(table, root, setup)
+        # Confirm evaluation did not modify the selection or the model artifacts.
+        assert setup == freeze_evaluation_setup(data, root)
+        write_json(
+            root / "final_evaluation" / "STATUS.json",
+            dict(
+                phase="complete",
+                models=len(setup["models"]),
+                metric_rows=len(table),
+                test_used_for_selection=False,
+                checkpoints_unchanged=True,
+            ),
+        )
+        return table
+    except InterruptedError as exc:
+        write_json(root / "final_evaluation" / "STATUS.json", dict(phase="paused", reason=str(exc)))
+        raise

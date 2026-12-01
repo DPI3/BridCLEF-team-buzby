@@ -23,7 +23,7 @@ Part 2 test examples and all groups connected to them are excluded from model de
 guarantee independent environments. Validation reports ROC AUC, average precision and precision/recall/F1, including source and species breakdowns.
 The reserved test set is not scored in Part 3.
 
-Only the notebook is needed for submission: it installs missing packages and generates its split files itself.
+Only the notebook is needed to run the pipeline: it installs missing packages and generates its split files itself.
 No supplied split CSV, model weights or `assets` folder is required. The filename is retained so existing repository links keep working.
 
 ## Data source
@@ -53,7 +53,7 @@ Accept the competition rules on Kaggle with the same account first. Section 0 ex
    An optional UTF-8 `.env` file containing `KAGGLE_API_TOKEN=your_token_here` is also supported; never commit this file.
 
 If you use the repository's existing [uv](https://docs.astral.sh/uv/) environment, run `uv sync` and select its `.venv` kernel.
-This is optional; the notebook bootstrap also installs packages missing from that environment.
+This is optional; the notebook bootstrap also installs packages missing from that environment. The existing uv lock is a separate environment and differs from the package versions used for the recorded results; do not treat it as an exact reproduction of that environment.
 Data is downloaded into `data/` and reused on subsequent runs when available.
 
 Part 2 needs a GPU for the full dataset. To try it on a laptop, set `ALLOW_CPU = True` (Part 2 settings cell) and
@@ -68,7 +68,10 @@ These are generated outputs, not additional input files needed to run the notebo
 # Repository files
 | File | Description |
 |---|---|
-| `Milestone_2.ipynb` | Combined Milestones I and II: data preparation, Perch features, attention MIL training and evaluation. |
+| `Milestone_2.ipynb` | Full pipeline: data preparation, Perch features, baseline, hyperparameter search and final evaluation (Parts 1–5). |
+| `coursework_hpo.py` | Matching reusable functions for scripted execution; not required by the notebook. |
+| `requirements-tested.txt` | Optional reference package versions for a dedicated environment. |
+| `results/` | Compact recorded search, evaluation and verification outputs; not required inputs. |
 | `pyproject.toml`, `uv.lock` | Optional repository environment (install with `uv sync`); the notebook installs missing packages itself. |
 | `.gitignore` | Keeps the data, `.env` and virtual environments out of git. |
 | `data/` *(not in git)* | Downloaded competition data, metadata caches, and the prepared dataset in `data/prepared/`. |
@@ -102,8 +105,10 @@ Outputs include `plan.json`, `environment.json`, `STATUS.json`, `leaderboard.csv
 source/species metrics, a search plot, `seed_comparison.csv` and `selection.json`. The latter two appear after the search and seed confirmations
 complete. Failed jobs are logged and retried on a later invocation; incomplete searches do not publish a final winner.
 
-Part 5 is disabled by default (`RUN_FINAL_TEST = False`). After the configuration is frozen and test separation has been reviewed,
-set it to `True` to evaluate the baseline and selected seed-42 checkpoint on training, validation and test examples with dropout disabled.
+Part 5 evaluates the baseline and selected seed-42 checkpoint on training, validation and test examples with dropout disabled.
+The final cell uses `RUN_FINAL_TEST = True` and requires a completed selection. It first verifies sample, recording and metadata-group
+separation and records checkpoint hashes. Set the switch to `False` when you only want to inspect the code. Completed split evaluations
+are reused on resume; no new training is performed.
 The exclusion buffer is not added to the test set. Do not select or retune hyperparameters using test scores. Validation scores from the search
 are development estimates rather than independent test performance. Report applicable limitations when interpreting test results.
 
@@ -113,3 +118,29 @@ The exact package versions used for a run are saved in `environment.json`; Pytho
 
 Until this development branch is merged, the Colab badge opens the existing `main` version. To review the new notebook before merging,
 open its `hyperparameter-optimization` branch URL in Colab.
+
+### Final comparison outputs
+`final_evaluation/` contains the frozen setup and checkpoint hashes, split overlap audit, class coverage,
+`comparison.csv` / `comparison.json`, per-model probabilities and species metrics, and three comparison figures.
+The notebook displays these figures and metric tables in Part 5. Both models use exactly the same examples and class eligibility rules.
+The test is held out from this search. Metadata links do not establish universal environmental independence.
+The figures are descriptive; they are not used to select new species specialists or adjust hyperparameters.
+
+## Reproducibility verification
+
+The recorded environment uses Python 3.12.3, TensorFlow 2.21.0, Keras 3.13.2, NumPy 2.4.6,
+pandas 2.2.3 and scikit-learn 1.6.1. The complete checked top-level package list is in
+`requirements-tested.txt`. In a dedicated Python environment, install these with
+`python -m pip install -r requirements-tested.txt` and select that environment as the notebook kernel.
+This reference file is optional and is separate from the existing `uv` environment. A compatible GPU-enabled runtime is still needed
+for the default full Perch export; package versions alone do not configure the GPU driver. The notebook bootstrap installs missing packages,
+but it does not replace already-installed versions.
+
+All code cells passed syntax checks. Parts 3–5 were executed in order in a fresh Python process, from a folder containing only the notebook
+and access to the prepared Part 2 data and saved runs. No import of `coursework_hpo.py` was needed. Completed trials were reused without
+changing model weights, training histories or the selected configuration. Test inference was also recomputed directly from both saved models,
+and the metrics matched the published values within an absolute tolerance of 1e-7.
+
+This check reused existing prepared data and completed training artifacts. It did not repeat the full competition download, Perch embedding
+export or all 18 training runs. Earlier training and stop/resume checks complement this verification. The machine-readable verification
+record is `results/reproducibility/verification.json`.

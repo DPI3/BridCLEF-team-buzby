@@ -1,0 +1,32 @@
+{
+  "models": [
+    {
+      "index": 0,
+      "model": "Baseline",
+      "config": {
+        "hidden_units": 128,
+        "learning_rate": 0.001,
+        "dropout": 0.2,
+        "batch_size": 8
+      },
+      "checkpoint_sha256": "453707c4ec5ba2e53fadf893693a76c7a4b33597c7b0868086721ba0bb4fe51e"
+    },
+    {
+      "index": 7,
+      "model": "Optimized",
+      "config": {
+        "hidden_units": 256,
+        "learning_rate": 0.0006863055404553849,
+        "dropout": 0.4,
+        "batch_size": 8
+      },
+      "checkpoint_sha256": "3fde9e1992a5fb152b9b678f88443ce83b07e3cd6a07b07a280fdf4a66843245"
+    }
+  ],
+  "split_hash": "e9626ea0b126f564d5acc0d1fd2d536563c14c5f9129677330a0ae52a79c22e9",
+  "training_seed": 42,
+  "threshold": 0.5,
+  "selection_sha256": "7fedab996b772c4d80b7f6c99a44221f58cf182126a579bb2957a8f6bc4c08e6",
+  "selection_criterion": "highest mean validation macro AP over seeds 42,43,44; tie: lower configuration index",
+  "test_used_for_selection": false
+}

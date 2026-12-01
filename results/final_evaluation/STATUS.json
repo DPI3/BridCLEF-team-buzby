@@ -1,0 +1,7 @@
+{
+  "phase": "complete",
+  "models": 2,
+  "metric_rows": 18,
+  "test_used_for_selection": false,
+  "checkpoints_unchanged": true
+}

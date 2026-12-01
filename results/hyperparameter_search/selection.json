@@ -1,0 +1,14 @@
+{
+  "index": 7,
+  "config": {
+    "hidden_units": 256,
+    "learning_rate": 0.0006863055404553849,
+    "dropout": 0.4,
+    "batch_size": 8
+  },
+  "deployment_seed": 42,
+  "mean_macro_ap": 0.8021530459550249,
+  "std_macro_ap": 0.006304632345861042,
+  "criterion": "highest mean validation macro AP over seeds 42,43,44; tie: lower configuration index",
+  "test_used": false
+}
