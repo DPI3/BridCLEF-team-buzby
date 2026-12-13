@@ -1,0 +1,8 @@
+{
+  "assignment_sha256": "e0ef4924903e93c94ad00fabd65372511615bc18e706c9523a0f8b6340a67baf",
+  "paired_model_checkpoint_hashes_verified": true,
+  "kaggle_submission": "Model 18, last_final Version 1",
+  "private_macro_roc_auc": 0.89728,
+  "public_macro_roc_auc": 0.88336,
+  "evaluation_provenance": "The recorded frozen evaluation used identical split, seed and checkpoint files to the completed Section 4.4 selection."
+}

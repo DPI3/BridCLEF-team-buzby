@@ -1,0 +1,69 @@
+{
+  "protocol": "balanced_attention_mil_hpo_v1",
+  "split_hash": "cc5afd6cd2485043ad6f2d5727125edcf640e336c2cdb23c1ca4779e770fc8b9",
+  "selected_index": 1,
+  "fixed_comparison_threshold": 0.5,
+  "models": [
+    {
+      "index": 0,
+      "model": "Baseline",
+      "config": {
+        "hidden_units": 128,
+        "hidden_layers": 1,
+        "activation": "relu",
+        "normalization": "none",
+        "dropout": 0.2,
+        "pooling": "attention",
+        "batch_size": 8,
+        "learning_rate": 0.001,
+        "optimizer": "adam",
+        "weight_decay": 0.0,
+        "lr_schedule": "constant",
+        "clipnorm": 1.0,
+        "soundscape_weight": 1.0,
+        "secondary_weight": 1.0,
+        "rating_ratio": 1.0,
+        "class_balance_power": 0.0,
+        "loss": "bce",
+        "negative_gamma": 0.0,
+        "negative_margin": 0.0
+      },
+      "seed": 42,
+      "checkpoint_sha256": "734b51338193d9f16f26e34c47aa9dadb64afec25e539bbb3e33901f7bb5c7ca",
+      "threshold": 0.32,
+      "validation_threshold_score": 0.7692243779511334,
+      "threshold_selection": "validation equal-source micro F1"
+    },
+    {
+      "index": 1,
+      "model": "Optimized",
+      "config": {
+        "hidden_units": 128,
+        "hidden_layers": 1,
+        "activation": "relu",
+        "normalization": "none",
+        "dropout": 0.2,
+        "pooling": "attention",
+        "batch_size": 8,
+        "learning_rate": 0.001,
+        "optimizer": "adam",
+        "weight_decay": 0.0,
+        "lr_schedule": "constant",
+        "clipnorm": 1.0,
+        "soundscape_weight": 4.0,
+        "secondary_weight": 1.0,
+        "rating_ratio": 0.5,
+        "class_balance_power": 0.5,
+        "loss": "bce",
+        "negative_gamma": 0.0,
+        "negative_margin": 0.0
+      },
+      "seed": 42,
+      "checkpoint_sha256": "44eeccf33ca0047720e53e6ccd8569fd0ff7e016e86d07490d457c695cfe4de2",
+      "threshold": 0.32,
+      "validation_threshold_score": 0.7831398186103251,
+      "threshold_selection": "validation equal-source micro F1"
+    }
+  ],
+  "test_used_for_selection": false
+}

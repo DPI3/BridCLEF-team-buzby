@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "overlaps": {
+    "train_val": {
+      "sample_id": 0,
+      "recording_id": 0,
+      "audit_group": 0,
+      "feature_sha256": 0
+    },
+    "train_test": {
+      "sample_id": 0,
+      "recording_id": 0,
+      "audit_group": 0,
+      "feature_sha256": 0
+    },
+    "val_test": {
+      "sample_id": 0,
+      "recording_id": 0,
+      "audit_group": 0,
+      "feature_sha256": 0
+    }
+  },
+  "all_exported_bags_assigned": true,
+  "training_class_coverage": 234,
+  "fixed_test_rows_preserved": true,
+  "scope": "Recording and exact-feature isolation, not geographic independence."
+}

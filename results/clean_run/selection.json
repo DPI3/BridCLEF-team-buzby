@@ -1,0 +1,51 @@
+{
+  "protocol": "balanced_attention_mil_hpo_v1",
+  "split_hash": "075d950bedde69394b35912e772e12ea352320a7d4e5e0e4dde93d6e2c97df9a",
+  "index": 27,
+  "config": {
+    "hidden_units": 128,
+    "hidden_layers": 1,
+    "activation": "relu",
+    "normalization": "none",
+    "dropout": 0.2,
+    "pooling": "attention",
+    "batch_size": 8,
+    "learning_rate": 0.001,
+    "optimizer": "adam",
+    "weight_decay": 0.0,
+    "lr_schedule": "constant",
+    "clipnorm": 1.0,
+    "soundscape_weight": 4.0,
+    "secondary_weight": 1.0,
+    "rating_ratio": 0.5,
+    "class_balance_power": 0.5,
+    "loss": "asymmetric",
+    "negative_gamma": 1.0,
+    "negative_margin": 0.02
+  },
+  "deployment_seed": 42,
+  "mean_balanced_ap": 0.78593203463189,
+  "confirmation": [
+    {
+      "index": 4,
+      "scores": [
+        0.775134506911117,
+        0.7771167358038802,
+        0.7979167471605039
+      ],
+      "mean": 0.7833893299585003
+    },
+    {
+      "index": 27,
+      "scores": [
+        0.786598653116273,
+        0.7835632629272801,
+        0.7876341878521167
+      ],
+      "mean": 0.78593203463189
+    }
+  ],
+  "test_used": false,
+  "design": "fixed two-level weight comparison",
+  "expandable_boundaries_remaining": []
+}

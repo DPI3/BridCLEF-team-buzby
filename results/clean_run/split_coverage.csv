@@ -1,0 +1,10 @@
+split,source,examples,recordings,groups,windows,ap_eligible_classes,auc_eligible_classes
+train,all,25249,24779,24721,191484,234,234
+train,audio,24733,24733,24675,190968,206,206
+train,soundscape,516,46,46,516,68,68
+val,all,5333,5233,5222,37509,213,213
+val,audio,5223,5223,5212,37399,198,198
+val,soundscape,110,10,10,110,36,36
+test,all,5336,5233,5220,37300,208,208
+test,audio,5223,5223,5210,37187,198,198
+test,soundscape,113,10,10,113,36,36
