@@ -11,15 +11,24 @@ from pathlib import Path
 
 
 def read_json(path):
+    """Load one UTF-8 experiment record."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def rows(path):
+def rows(path, keys=("model", "split", "source")):
+    """Match rows by identity even when a rerun writes them in a different order."""
+    indexed = {}
     with path.open(newline="", encoding="utf-8") as stream:
-        return {(row["model"], row["split"], row["source"]): row for row in csv.DictReader(stream)}
+        for row in csv.DictReader(stream):
+            key = tuple(row[field] for field in keys)
+            if key in indexed:
+                raise ValueError(f"Duplicate row {key} in {path}")
+            indexed[key] = row
+    return indexed
 
 
 def assignment_hash(folder):
+    """Hash sorted sample-to-split pairs independently of paths and feature bytes."""
     assignments = []
     for split in ("train", "val", "test"):
         with (folder / f"{split}_manifest.csv").open(newline="", encoding="utf-8") as stream:
@@ -28,36 +37,90 @@ def assignment_hash(folder):
 
 
 def compare(reference, output, manifest_root):
+    """Compare a completed evaluation with the run reported in the paper."""
+    status = read_json(output / "STATUS.json")
+    if (status["phase"] != "complete" or status["test_used_for_selection"]
+            or not status.get("checkpoints_unchanged", True)):
+        raise RuntimeError("The frozen evaluation has not completed successfully.")
+
     new = rows(output / "comparison.csv")
     old = rows(reference / "comparison.csv")
     common = sorted(old.keys() & new.keys())
     setup = read_json(output / "frozen_setup.json")
     original = read_json(reference / "frozen_setup.json")
-    fields = ("macro_average_precision", "macro_roc_auc", "micro_f1", "binary_crossentropy", "threshold")
+    fields = ("macro_average_precision", "macro_roc_auc", "micro_precision", "micro_recall",
+              "micro_f1", "binary_crossentropy", "threshold")
     differences = []
     for key in common:
         for field in fields:
             left, right = old[key][field], new[key][field]
+            # A missing metric is undefined for that subset. Report a difference
+            # only when both runs supply a numeric value.
             if left or right:
                 delta = float(right) - float(left) if left and right else None
                 differences.append(dict(model=key[0], split=key[1], source=key[2],
                                         metric=field, reference=left, observed=right, delta=delta))
-    status = read_json(output / "STATUS.json")
-    if status["phase"] != "complete" or status["test_used_for_selection"]:
-        raise RuntimeError("The frozen evaluation has not completed successfully.")
-    return dict(bag_assignments_match=assignment_hash(manifest_root) == read_json(reference / "reference.json")["assignment_sha256"],
-                full_export_fingerprint_matches=original["split_hash"] == setup["split_hash"],
-                evaluation_rows_match=new.keys() == old.keys(),
-                only_in_reference=sorted(old.keys()-new.keys()), only_in_rerun=sorted(new.keys()-old.keys()),
-                class_order_matches=read_json(reference / "class_names.json") == read_json(manifest_root / "class_names.json"),
-                sample_counts_match=bool(common) and all(old[k]["examples"] == new[k]["examples"] for k in common),
-                eligible_species_counts_match=bool(common) and all(old[k][f] == new[k][f] for k in common for f in
-                    ("roc_auc_eligible_classes", "average_precision_eligible_classes")),
-                selected_settings_match=[m["config"] for m in original["models"]] == [m["config"] for m in setup["models"]],
-                metric_differences=differences)
+
+    # The compact release contains coverage counts and a full fingerprint.
+    # Neither provides a separate membership digest or an ordered list of labels.
+    # Keep unavailable checks distinct from both a match and an actual mismatch.
+    unavailable = {}
+    metadata = reference / "reference.json"
+    expected_hash = read_json(metadata).get("assignment_sha256") if metadata.is_file() else None
+    assignments_match = None
+    have_manifests = all((manifest_root / f"{split}_manifest.csv").is_file() for split in ("train", "val", "test"))
+    if expected_hash and have_manifests:
+        assignments_match = assignment_hash(manifest_root) == expected_hash
+    else:
+        unavailable["bag_assignments_match"] = (
+            "No independent assignment digest in the reference." if not expected_hash
+            else "Missing rerun split manifests."
+        )
+
+    class_order_matches = None
+    labels = "class_names.json"
+    if (reference / labels).is_file() and (manifest_root / labels).is_file():
+        class_order_matches = read_json(reference / labels) == read_json(manifest_root / labels)
+    else:
+        unavailable["class_order_matches"] = "Missing ordered class list for one or both runs."
+
+    # Equal counts can coexist with different bag assignments. Compare all
+    # coverage columns by split and source, independently of the metric rows.
+    coverage_key = ("split", "source")
+    coverage_matches = None
+    if (reference / "split_coverage.csv").is_file() and (output / "split_coverage.csv").is_file():
+        coverage_matches = (rows(reference / "split_coverage.csv", coverage_key)
+                            == rows(output / "split_coverage.csv", coverage_key))
+    else:
+        unavailable["split_coverage_matches"] = "Missing split_coverage.csv for one or both runs."
+
+    same_rows = bool(common) and new.keys() == old.keys()
+    return dict(
+        reference_index=original["selected_index"],
+        observed_index=setup["selected_index"],
+        bag_assignments_match=assignments_match,
+        class_order_matches=class_order_matches,
+        unavailable_checks=unavailable,
+        full_export_fingerprint_matches=original["split_hash"] == setup["split_hash"],
+        split_coverage_matches=coverage_matches,
+        evaluation_rows_match=same_rows,
+        only_in_reference=sorted(old.keys() - new.keys()),
+        only_in_rerun=sorted(new.keys() - old.keys()),
+        sample_counts_match=same_rows and all(old[k]["examples"] == new[k]["examples"] for k in common),
+        eligible_species_counts_match=same_rows and all(
+            old[k][field] == new[k][field] for k in common
+            for field in ("roc_auc_eligible_classes", "average_precision_eligible_classes")
+        ),
+        selected_settings_match=(
+            {m["model"]: m["config"] for m in original["models"]}
+            == {m["model"]: m["config"] for m in setup["models"]}
+        ),
+        metric_differences=differences,
+    )
 
 
 def main():
+    """Run an isolated notebook copy with the launcher's Python environment and save diagnostics."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path, help="Empty run directory on first launch")
     parser.add_argument("--resume", action="store_true")
@@ -69,8 +132,10 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     if not args.resume and any(work.iterdir()):
         parser.error("A fresh run needs an empty directory. Use --resume for an existing run.")
-    source = repo / "Milestone_2.ipynb"
+    source = repo / "Birdclef_Buzby.ipynb"
     local = work / source.name
+    # Resume the saved notebook copy so later edits in the repository
+    # cannot silently change the code halfway through a run.
     if args.resume:
         if not local.is_file():
             parser.error("The run has no saved notebook. Start a new directory.")
@@ -90,6 +155,7 @@ def main():
         "-f", "{connection_file}"], display_name="Coursework clean run", language="python")), encoding="utf-8")
     os.environ["KAGGLEHUB_CACHE"] = str(work / "data")
     os.environ["MPLBACKEND"] = "module://matplotlib_inline.backend_inline"
+    # Keep credentials out of notebook cells and their saved outputs.
     if not os.environ.get("KAGGLE_API_TOKEN"):
         os.environ["KAGGLE_API_TOKEN"] = getpass.getpass("Kaggle API token (hidden): ").strip()
     if not os.environ["KAGGLE_API_TOKEN"]:
@@ -108,12 +174,18 @@ def main():
         print(f"Cell {cell_index + 1}/{len(book.cells)}  {cell.source.splitlines()[0][:90] if cell.source else ''}", flush=True)
     client.on_cell_start = progress
     print("Notebook SHA256", hashlib.sha256(local.read_bytes()).hexdigest(), flush=True)
+    # Preserve the executed cells even if a later stage pauses or fails.
     try:
         client.execute()
     finally:
         nbformat.write(book, work / "executed.ipynb")
     hpo = work / "data" / "prepared" / "coursework_balanced_hpo"
-    comparison = compare(repo / "results" / "coursework_final", hpo / "controlled_weights" / "final_evaluation", hpo)
+    # Use the same frozen configurations and metrics as the report and README.
+    reference = Path("results") / "clean_run"
+    comparison = compare(repo / reference, hpo / "controlled_weights" / "final_evaluation", hpo)
+    comparison["reference"] = reference.as_posix()
+    for check, reason in comparison["unavailable_checks"].items():
+        print(f"Not verified: {check}. {reason}", flush=True)
     (work / "reproduction.json").write_text(json.dumps(comparison, indent=2), encoding="utf-8")
     print("Finished. Review per-metric deltas in", work / "reproduction.json", flush=True)
 

@@ -1,98 +1,238 @@
-# Wildlife recognition in five-second soundscapes
+# BirdCLEF+ 2026 – Wildlife Recognition in Five-Second Soundscapes
 
-Megajánlott jegyért
-
-[Coursework notebook](Milestone_2.ipynb) · [Report (PDF)](Report.pdf) · [Report source](Report.tex) · [Final run results](results/clean_run/)
+**Megajánlott jegyért**
 
 ## Team information
-Team name: buzby
-- Dénes Péter István - PO6MVA
-- Szentpéteri Botond - GTRQBY
-- Barbély László - TZEWBC
-# BirdCLEF kaggle project
-## Overview
-Our project for the [BirdCLEF 2026](https://www.kaggle.com/competitions/birdclef-2026) Kaggle competition: recognizing
-animal species (234 classes: birds, amphibians, insects, mammals, reptiles) in 5-second windows of field recordings.
 
-Milestone I (Parts 1-2) and Milestone II (Part 3) are combined in
-[`Milestone_2.ipynb`](Milestone_2.ipynb):
-- **Part 1 (Sections 0-6):** data download, exploration and visualization.
-- **Part 2 (Sections 7-12):** training / validation / test inputs and outputs. The inputs are embeddings of 5-second
-  windows computed by the frozen, pretrained Google Perch v2 model; the outputs are 0/1 label vectors over the 234 species.
-- **Part 3 (Sections 3.1-3.7):** train and evaluate a multi-label attention MIL classifier on the prepared Perch embeddings.
-  Each recording is a bag of windows. A shared window classifier and species-specific attention pooling produce bag-level predictions;
-  padding is masked. The reference uses unit training weights, binary cross-entropy, Adam, validation-based early stopping and a saved best checkpoint.
+**Team name:** buzby
 
-Part 2 creates one group-aware train/validation/test split before any model training. Bags from the same recording or with
-identical cached Perch embeddings stay together. Location, date and source URL are not grouping keys.
-All prepared bags are assigned once; no test-connected buffer is discarded. The target is 70/15/15 bags separately for audio and
-soundscapes, with primary and secondary labels used for class balance. Part 3 loads this fixed assignment without resplitting. Label-only group moves repair avoidable missing evaluation species while preserving training coverage and source bag counts.
-Recording and exact-feature grouping reduce overlap but do not guarantee independent environments. Validation reports ROC AUC, average precision and precision/recall/F1, including source and species breakdowns.
-The reserved test set is not scored in Part 3.
+| Name | Neptun code |
+|---|---|
+| Dénes Péter István | PO6MVA |
+| Szentpéteri Botond | GTRQBY |
+| Barbély László | TZEWBC |
 
-Only the notebook is needed to run the pipeline: it installs missing packages and generates its split files itself.
-No supplied split CSV, model weights or `assets` folder is required. The filename is retained so existing repository links keep working.
+[Project notebook](Birdclef_Buzby.ipynb) · [Written report (PDF)](Report.pdf) · [LaTeX source](Report.tex) · [Final experimental results](results/clean_run/)
 
-## Data source
-- Competition data: [BirdCLEF 2026 on Kaggle](https://www.kaggle.com/competitions/birdclef-2026), downloaded with the
+## Project overview
+
+This project addresses the [BirdCLEF+ 2026 Kaggle competition](https://www.kaggle.com/competitions/birdclef-2026), which focuses on identifying wildlife species from environmental audio recordings. The objective is to predict the presence of 234 species, including birds, amphibians, insects, mammals and reptiles, within five-second audio intervals.
+
+A central challenge is the difference between the available training annotations and the desired prediction resolution. Most training recordings provide species labels for the entire recording without specifying when each species is audible.
+
+To address this problem, we use a frozen pretrained Google Perch v2 audio encoder to extract acoustic embeddings and train a multi-label Multiple Instance Learning (MIL) classifier with species-specific attention pooling. This allows the model to learn from recording-level annotations while producing predictions for individual five-second windows.
+
+The project investigates how model architecture, loss functions, training sample weights and class imbalance affect classification performance, with particular emphasis on generalization to annotated environmental soundscapes.
+
+### Project structure
+
+The [project notebook](Birdclef_Buzby.ipynb) contains five parts.
+
+| Part | Description |
+|---|---|
+| **1. Data exploration** | Dataset acquisition, statistical analysis, label distribution and audio visualization. |
+| **2. Data preparation** | Audio preprocessing, Perch v2 embedding extraction, target encoding and group-aware train/validation/test splitting. |
+| **3. Baseline model** | Implementation, training and validation of an attention-based MIL classifier using binary cross-entropy. |
+| **4. Hyperparameter optimization** | Randomized search, successive halving, boundary refinement, multi-seed confirmation and controlled training-weight experiments. |
+| **5. Final evaluation** | Validation-based threshold selection, held-out testing, performance comparison and interpretation of the results. |
+
+### Dataset split
+
+A training clip forms one bag of five-second windows. Each annotated five-second soundscape interval forms its own single-window bag. Part 2 keeps bags from the same recording or with identical cached Perch embeddings together, including indirect matches.
+
+The split targets 70% training, 15% validation and 15% test bags separately for each source. The algorithm assigns every bag once and uses primary and secondary labels to balance species coverage. Where feasible, it moves whole groups to improve evaluation coverage while preserving training coverage and source bag counts.
+
+Location, date and source URL are outside the grouping criteria, so different splits may share acoustic environments. Parts 3–5 reuse the same split. The test set remains reserved for Part 5.
+
+## Main results
+
+The complete pipeline was executed from fresh data downloads through final held-out evaluation. All local results presented below originate from the recorded full-data experiments.
+
+### Model selection
+
+The baseline and optimized models share the same 128-unit attention MIL architecture. Hyperparameter optimization and a subsequent controlled weight study identified a configuration using asymmetric loss and adjusted training weights.
+
+| Parameter | Baseline | Selected model |
+|---|---|---|
+| Hidden units | 128 | 128 |
+| Activation | ReLU | ReLU |
+| Dropout | 0.2 | 0.2 |
+| Pooling | Attention | Attention |
+| Loss function | BCE | Asymmetric (negative focusing 1, margin 0.02) |
+| Soundscape weight | 1 | 4 |
+| Rating weight ratio | 1 | 0.5 |
+| Rare-class exponent | 0 | 0.5 |
+
+The mean source-balanced validation macro AP across three training seeds (42, 43 and 44) increased from **0.77230 to 0.78593**.
+
+### Held-out soundscape evaluation
+
+The final soundscape test set contains 113 annotated five-second intervals from 10 distinct held-out recordings, with 36 species eligible for macro AP and ROC AUC evaluation. The split audit confirmed that each bag was assigned once and that recording IDs, group IDs and exact feature fingerprints did not overlap across splits.
+
+Both test checkpoints were trained with seed 42. Precision, recall and F1 use each model's validation-selected threshold unless otherwise stated.
+
+| Metric | Baseline | Selected model |
+|---|---:|---:|
+| Macro Average Precision | 0.54066 | **0.54944** |
+| Macro ROC AUC | 0.82953 | **0.85047** |
+| Binary Cross-Entropy ↓ | 0.06504 | **0.04877** |
+| Micro Precision | **0.83036** | 0.70498 |
+| Micro Recall | **0.47089** | 0.46582 |
+| Micro F1 | **0.60097** | 0.56098 |
+| Micro F1 at threshold 0.50 | **0.58725** | 0.57732 |
+| Validation-selected threshold | 0.37 | 0.59 |
+
+The selected model achieved better ranking performance and lower binary cross-entropy on the held-out soundscape data. However, its precision and F1 score decreased at the validation-selected decision threshold.
+
+The limited number of held-out recordings introduces uncertainty into these estimates, particularly for rare species.
+
+### Kaggle evaluation
+
+A CPU-compatible ONNX inference pipeline was evaluated on Kaggle using a BCE-trained checkpoint with the same architecture and weighting configuration.
+
+| Leaderboard | ROC AUC |
+|---|---:|
+| Public | 0.88336 |
+| Private | **0.89728** |
+
+The final asymmetric-loss model was evaluated locally. The Kaggle scores correspond to the earlier BCE-trained checkpoint.
+
+### Experimental records
+
+The final experimental results are available in [`results/clean_run/`](results/clean_run/).
+
+- [Full evaluation metrics](results/clean_run/comparison.csv)
+- [Controlled weight comparison](results/clean_run/weight_comparison.csv)
+- [Model selection results](results/clean_run/selection.json) and [training seed comparison](results/clean_run/seed_comparison.csv)
+- [Frozen model configurations and checkpoint hashes](results/clean_run/frozen_setup.json)
+- [Dataset split verification](results/clean_run/split_audit.json) and [species coverage](results/clean_run/split_coverage.csv)
+- [Software environment](results/clean_run/environment.json)
+
+## Data sources
+
+- Competition data from [BirdCLEF+ 2026 on Kaggle](https://www.kaggle.com/competitions/birdclef-2026), downloaded with the
   Kaggle API (`kagglehub`). Training clips come from public sound archives (e.g. iNaturalist); each clip's archive,
   author, original URL and Creative Commons license are listed in `train.csv` (`collection`, `author`, `url`, `license`).
   Use of the data follows the competition rules.
-- Pretrained model: [Google Perch v2](https://www.kaggle.com/models/google/bird-vocalization-classifier/tensorFlow2/perch_v2/2)
+- Pretrained [Google Perch v2](https://www.kaggle.com/models/google/bird-vocalization-classifier/tensorFlow2/perch_v2/2)
   (Kaggle Models).
 
-# How to run
-Both options need internet access, sufficient disk space for the downloaded data and generated embeddings, and a Kaggle API token.
-Accept the competition rules on Kaggle with the same account first. Section 0 explains authentication.
+## Running the project
 
-## 1. Run in Google Colab
-1. Open the notebook version you intend to run. The **Open in Colab** badge targets the merged main branch. For local uncommitted changes, upload the local notebook to Colab instead.
-2. Choose a GPU runtime (Runtime → Change runtime type) for the full Perch export in Part 2.
-3. Add a Colab secret named `KAGGLE_API_TOKEN` and turn on notebook access, or enter the token in the hidden prompt when asked.
-4. Run all cells from top to bottom. The first code cell installs missing packages. The data (~16 GB) is downloaded when not already available.
-5. Part 3 uses the data and embeddings prepared earlier in the same notebook; it saves each training run in a separate results folder.
+The complete training and evaluation pipeline is implemented in [Birdclef_Buzby.ipynb](Birdclef_Buzby.ipynb). No previously generated embeddings, trained checkpoints or externally supplied dataset splits are required.
 
+The recorded experimental results can be inspected directly in [`results/clean_run/`](results/clean_run/) without executing the notebook.
 
-## 2. Run locally
-1. Open `Milestone_2.ipynb` in VS Code or Jupyter with a Python 3.12 kernel. For the recorded setup, use Python 3.12.3 and the versions in `requirements-tested.txt`.
-2. Run all cells in order. The notebook installs missing packages into that kernel.
-3. Enter your Kaggle token in the hidden prompt, or provide `KAGGLE_API_TOKEN` as an environment variable.
-   An optional UTF-8 `.env` file containing `KAGGLE_API_TOKEN=your_token_here` is also supported; never commit this file.
+### Hardware and software requirements
 
-If you use the repository's existing [uv](https://docs.astral.sh/uv/) environment, run `uv sync` and select its `.venv` kernel.
-This is optional; the notebook bootstrap also installs packages missing from that environment. The existing uv lock is a separate environment and differs from the package versions used for the recorded results; do not treat it as an exact reproduction of that environment.
-Data is downloaded into `data/` and reused on subsequent runs when available.
+- Internet access and sufficient storage for the competition dataset (approximately 16 GB) and generated embeddings.
+- A Kaggle account with the competition rules accepted.
+- A Kaggle API token for that account.
+- GPU support for full-dataset feature extraction.
 
-Part 2 needs a GPU for the full dataset. To try it on a laptop, set `ALLOW_CPU = True` (Part 2 settings cell) and
-`PILOT_FILES_PER_SOURCE = 20` (Section 8).
-Pilot runs are for checking the pipeline; a very small dataset may not contain enough independent groups for the Part 3 split.
+The following software environment was used for the recorded experiments.
 
-## Training outputs
-By default, Parts 3–5 use `data/prepared/coursework_balanced_hpo/`, with a separate directory for each configuration and training seed.
-It saves the model, class mapping, settings, generated split manifests, training history, predictions and evaluation results.
-These are generated outputs, not additional input files needed to run the notebook.
+| Package | Version |
+|---|---|
+| Python | 3.12.3 |
+| TensorFlow | 2.21.0 |
+| Keras | 3.13.2 |
+| NumPy | 2.4.6 |
+| pandas | 2.2.3 |
+| scikit-learn | 1.6.1 |
+| Matplotlib | 3.11.2 |
 
-# Repository files
+Additional package versions are listed in [requirements-tested.txt](requirements-tested.txt).
+
+### Option 1 – Google Colab
+
+1. Open [Birdclef_Buzby.ipynb in Google Colab](https://colab.research.google.com/github/DPI3/BridCLEF-team-buzby/blob/main/Birdclef_Buzby.ipynb).
+2. Select a GPU runtime under **Runtime → Change runtime type**.
+3. Create a Colab secret named `KAGGLE_API_TOKEN` and enable notebook access, or enter the token when prompted.
+4. Execute all notebook cells sequentially.
+
+Use persistent storage for the working directory if the runtime may be reset during execution.
+
+### Option 2 – Local execution
+
+1. Create a dedicated Python 3.12 environment with GPU-compatible TensorFlow.
+2. Install the reference dependencies.
+
+   ```bash
+   python -m pip install -r requirements-tested.txt
+   ```
+
+3. Open `Birdclef_Buzby.ipynb` in Jupyter or VS Code using the corresponding Python kernel.
+4. Provide `KAGGLE_API_TOKEN` through an environment variable, a local UTF-8 `.env` file or the interactive hidden prompt. Never commit your token.
+5. Execute all cells sequentially.
+
+The notebook automatically installs missing dependencies and reuses previously downloaded data when available.
+
+### Training and evaluation settings
+
+The default notebook settings reproduce the experimental protocol used in the report.
+
+| Parameter | Default value | Purpose |
+|---|---|---|
+| `ALLOW_CPU` | `False` | Require GPU for feature extraction |
+| `PILOT_FILES_PER_SOURCE` | `None` | Process the complete dataset |
+| `SPLIT_SEED` | `42` | Reproducible dataset partitioning |
+| `SEARCH_SEED` | `20261212` | Reproducible hyperparameter sampling |
+| `TRAINING_SEEDS` | `[42, 43, 44]` | Multi-seed model comparison |
+| `MAX_EPOCHS` | `20` | Maximum epochs per full-budget trial |
+| `TIME_LIMIT_HOURS` | `6` | Time limit per stage invocation |
+| `RUN_FINAL_TEST` | `True` | Enable final held-out evaluation |
+
+Keep these settings unchanged when reproducing the reported experiments.
+
+For a small-scale functionality check without a GPU, set `ALLOW_CPU = True` in the Part 2 settings and `PILOT_FILES_PER_SOURCE = 20` in Section 8. A pilot run may contain insufficient independent groups for complete training and evaluation. Use a separate working directory for pilot runs.
+
+### Execution workflow
+
+| Step | Notebook section | Output |
+|---|---|---|
+| 1 | Part 1 | Downloaded dataset and exploratory analysis |
+| 2 | Part 2 | Perch embeddings and fixed dataset splits |
+| 3 | Part 3 | Trained baseline and validation metrics |
+| 4 | Sections 4.1–4.3 | Hyperparameter search and candidate selection |
+| 5 | Section 4.4 | Controlled weight comparison |
+| 6 | Part 5 | Final test metrics, predictions and visualizations |
+
+The final evaluation uses the baseline and selected model checkpoints trained with seed 42. Decision thresholds are determined exclusively on the validation set.
+
+By default, Parts 3–5 save each training configuration and seed separately under `data/prepared/coursework_balanced_hpo/`. Generated files include the model, class mapping, settings, split manifests, training history, predictions and evaluation results.
+
+The final evaluation writes its results to `data/prepared/coursework_balanced_hpo/controlled_weights/final_evaluation/`.
+
+### Optional uv environment
+
+If you use the repository's existing [uv](https://docs.astral.sh/uv/) environment, run `uv sync` and select its `.venv` kernel. The versions in [`uv.lock`](uv.lock) differ from those used for the recorded experiments. For the reference versions, use the dedicated environment described above.
+
+## Repository files
+
 | File | Description |
 |---|---|
-| `Milestone_2.ipynb` | Full pipeline: data preparation, Perch features, baseline, hyperparameter search and final evaluation (Parts 1–5). |
-| `coursework_hpo.py` | Matching reusable functions for scripted execution; not required by the notebook. |
-| `requirements-tested.txt` | Optional reference package versions for a dedicated environment. |
-| `results/` | The `clean_run` folder holds the final recorded results, settings and split audit. |
-| `pyproject.toml`, `uv.lock` | Optional repository environment (install with `uv sync`); the notebook installs missing packages itself. |
-| `.gitignore` | Keeps the data, `.env` and virtual environments out of git. |
-| `data/` *(not in git)* | Downloaded competition data, metadata caches, and the prepared dataset in `data/prepared/`. |
-| `.env` *(not in git)* | Your Kaggle token (`KAGGLE_API_TOKEN=...`). |
+| [`Birdclef_Buzby.ipynb`](Birdclef_Buzby.ipynb) | Complete implementation of the five-part experimental pipeline. |
+| [`Report.pdf`](Report.pdf) | Final written report. |
+| [`Report.tex`](Report.tex) | LaTeX source of the written report. |
+| [`nips_2016.sty`](nips_2016.sty) | Formatting template required to compile the report. |
+| [`coursework_hpo.py`](coursework_hpo.py) | Reusable Python implementation of the training, optimization and evaluation functions. |
+| [`clean_run.py`](clean_run.py) | Automated execution and reproducibility verification. |
+| [`Start-CleanRun.sh`](Start-CleanRun.sh) | Environment setup and execution script for Ubuntu/WSL. |
+| [`requirements-tested.txt`](requirements-tested.txt) | Reference package versions used in the recorded experiments. |
+| [`results/clean_run/`](results/clean_run/) | Final experimental results, model configurations and verification records. |
+| [`pyproject.toml`](pyproject.toml), [`uv.lock`](uv.lock) | Optional development environment. |
+| [`.gitignore`](.gitignore) | Excludes downloaded datasets, credentials and local environments. |
 
+### Experimental history
 
-## Hyperparameter optimization (Parts 4–5)
+The [`results/clean_run/`](results/clean_run/) directory contains the final experimental results referenced throughout the [written report](Report.pdf).
 
-The existing checked-in `results/hyperparameter_search/`, `results/final_evaluation/`, and
-`results/reproducibility/` were generated with previous
-splits and search objectives. They are historical records and do not report the current
-recording-and-feature-only split or expanded search.
+The other [result directories](results/) document earlier development stages, including alternative dataset splits, optimization objectives and model configurations. Their numerical results may differ from the final experiments.
 
-### Reference and common validation objective
+## Training, hyperparameter optimization and evaluation
+
+### Baseline and validation objective
 
 Part 3 trains a one-hidden-layer (128 units, ReLU, dropout 0.2) attention MIL model,
 with Adam (learning rate 0.001, clipnorm 1), batch size 8 and binary cross-entropy.
@@ -175,7 +315,7 @@ completed baseline. Set the wall-clock budget in Section 3.1. The default
 search, the controlled weight study and the final evaluation. Set it to `None` to disable
 the notebook's time limit. Platform limits still apply.
 
-**Live progress**
+#### Live progress
 
 Sections 4.3 and 4.4 each display a live progress bar in the execution cell output.
 It shows the current phase, configuration, seed, and epoch, plus finished and failed
@@ -186,7 +326,7 @@ for currently planned work based on measured epoch durations and pending epoch b
 The estimated total can change as early stopping, promotions and new refinements
 resolve. The weight study adds any additional challenger seeds after the grid is scored.
 
-**Pause and resume**
+#### Pause and resume
 
 1. To request a pause, create an empty `STOP` file inside `HPO_DIR` for the baseline or
    Section 4.3 search. Use `HPO_DIR/controlled_weights/STOP` for Section 4.4 or Part 5.
@@ -209,7 +349,7 @@ Outputs include `plan.json`, `all_configs.json`, `STATUS.json`, `leaderboard.csv
 promotion/refinement plans, `search_results.png`, `seed_comparison.csv` and `selection.json`.
 The selection file appears only when the planned search and seed confirmations finish.
 
-### Section 4.4, controlled weight comparison
+### Controlled weight comparison (Section 4.4)
 
 Keep the selected architecture, optimizer and loss fixed. Cross soundscape weight (1, 4), rating ratio (1, 0.5) and rare-class exponent (0, 0.5). Evaluate all eight settings at seed 42 and reuse matching results when available. If the best row exceeds the search winner at seed 42, confirm both with seeds 42–44 and select by mean balanced validation AP. The controlled comparison checks `controlled_weights/STOP` and saves a separate selection.
 
@@ -228,50 +368,42 @@ hashes, split and label-support audits, probabilities, per-species metrics, thre
 the comparison CSV and figures. Completed evaluations are reused on resume. Test scores
 do not select model parameters, weights, thresholds, seeds or split assignments.
 
-### Reproducibility
-
-The notebook contains the full implementation; `coursework_hpo.py` mirrors its function
-definitions for local scripted execution. No external split CSV or trained model is required.
-The documented full run uses Python 3.12.3, TensorFlow 2.21.0, Keras 3.13.2,
-NumPy 2.4.6, pandas 2.2.3 and scikit-learn 1.6.1; the optional `requirements-tested.txt`
-documents those package versions. The running experiment writes its exact environment.
-The validation of the expanded code includes model/loss/mask and epoch-resume checks.
-
-Until this development branch is merged, the Colab badge opens the existing `main` version.
-To review the new notebook before merging, open its `hyperparameter-optimization` branch URL
-in Colab. No generated data, checkpoints or credentials are required in the repository.
-
-## Recorded final result
-
-The final run completed from fresh downloads through held-out evaluation. The split audit verified that every bag was assigned once and that recording IDs, group IDs and exact feature fingerprints did not overlap across splits. The soundscape test consists of 113 annotated intervals in 10 recordings.
-
-The selected model uses the one-layer 128-unit attention MIL head, asymmetric loss (negative focusing 1 and margin 0.02), soundscape weight 4, rating ratio 0.5 and rare-class exponent 0.5. The mean source-balanced validation AP across seeds 42–44 was **0.78593** for the selected weight configuration and **0.77230** for the BCE baseline. The checkpoints used for testing were both trained with seed 42.
-
-| Held-out soundscape metric | Baseline | Selected |
-|---|---:|---:|
-| Macro AP | 0.54066 | 0.54944 |
-| Macro ROC AUC | 0.82953 | 0.85047 |
-| Micro F1 at the validation-selected threshold | 0.60097 | 0.56098 |
-| Validation-selected threshold | 0.37 | 0.59 |
-| Micro F1 at threshold 0.50 | 0.58725 | 0.57732 |
-
-See the [full metrics](results/clean_run/comparison.csv), [weight study](results/clean_run/weight_comparison.csv), [final selection](results/clean_run/selection.json) and [checkpoint digests](results/clean_run/frozen_setup.json).
-The ONNX CPU deployment was submitted to Kaggle with a BCE-trained checkpoint of the same architecture and weighting. That submission scored 0.89728 private and 0.88336 public ROC AUC. The selected asymmetric-loss checkpoint has local results in the table above.
-
 ## Independent reproduction
 
-For manual execution, start with an empty data directory in the notebook's working directory, accept the competition rules with your Kaggle account, and run Parts 1–5 in order. Keep the full-data setting, training seeds and validation protocol at their defaults. For an interrupted search, rerun the paused cell before continuing. On Colab, use persistent storage for the working directory if the runtime may be reset.
+### Reproducibility considerations
 
-For the optional automated check on Ubuntu/WSL with Python 3.12, an NVIDIA GPU and pip access, open a terminal in this repository and run:
+Dataset partitioning, hyperparameter sampling and training seeds are explicitly defined. Model configurations, checkpoint hashes, software versions and split verification records are stored alongside the [experimental results](results/clean_run/).
+
+Small numerical differences may occur across hardware platforms, software environments and resumed training sessions due to floating-point arithmetic and nondeterministic GPU operations.
+
+For a fresh manual run, start in a working directory with an empty `data/` folder and follow [Running the project](#running-the-project) with the default settings. To continue an interrupted run, follow [Pause and resume](#pause-and-resume).
+
+### Automated check on Ubuntu or WSL
+
+With Python 3.12, an NVIDIA GPU and pip access, open a terminal in the repository root and run the [launcher](Start-CleanRun.sh).
 
     bash Start-CleanRun.sh
 
-The launcher creates a new virtual environment and an isolated notebook working directory under `~/buzby-coursework-verification`. You may set `BUZBY_VERIFY_ROOT` to an empty location on a larger disk. It downloads the competition data and the specified Perch model, regenerates embeddings, and runs all notebook stages. The first launch refuses a nonempty run directory. Keep the terminal open. Progress is written to `progress.log`, and the saved notebook is `run/executed.ipynb`. Interrupt with Ctrl+C. When continuing a timed or interrupted run, use:
+The launcher creates a new virtual environment and an isolated notebook working directory under `~/buzby-coursework-verification`. You may set `BUZBY_VERIFY_ROOT` to an empty location on a larger disk. It downloads the competition data and the specified Perch model, regenerates embeddings, and runs all notebook stages. The first launch refuses a nonempty run directory. Keep the terminal open. Progress is written to `progress.log`, and the saved notebook is `run/executed.ipynb`. Press Ctrl+C to interrupt execution. Use the following command to continue after an interruption or time limit.
 
     bash Start-CleanRun.sh --resume
 
-The launcher resumes the notebook copy saved when the run started. To run a newer notebook from fresh downloads, select a new `BUZBY_VERIFY_ROOT`. If a stage pauses, remove the relevant STOP file if you created one, then resume until Part 5 completes. The run writes its own metrics and checkpoint digests under `run/data/prepared/coursework_balanced_hpo/controlled_weights/final_evaluation/`.
+The launcher resumes the saved copy of `Birdclef_Buzby.ipynb` in the run directory. To run a newer notebook from fresh downloads, select a new `BUZBY_VERIFY_ROOT`. If a stage pauses, remove the relevant STOP file if you created one, then resume until Part 5 completes. The run writes its own metrics and checkpoint digests under `run/data/prepared/coursework_balanced_hpo/controlled_weights/final_evaluation/`.
 
-The launcher also saves `run/reproduction.json`, a diagnostic comparison against the archived verification fixture in `results/coursework_final/`. The final results cited in this README and the report come from the completed full run and are stored in `results/clean_run/`. The full export fingerprint includes the Perch path and exact feature bytes. Floating-point changes across environments or resumed training can affect early stopping and model selection.
+The launcher writes `run/reproduction.json` using the same [final metrics](results/clean_run/comparison.csv) and [frozen model settings](results/clean_run/frozen_setup.json) as the report. It matches rows by model, split and source. Each numeric delta is the rerun value minus the recorded value. The archived experiments remain available for historical comparison.
 
-To rebuild the report, keep the official NIPS 2016 style file (nips_2016.sty) beside Report.tex and run pdfLaTeX twice. The original project code is provided under the [GNU General Public License, version 3](LICENSE). Competition recordings and the pretrained encoder are distributed by their respective providers under their own terms.
+The diagnostic also compares [split coverage](results/clean_run/split_coverage.csv), including recording counts and eligible species, and the full export fingerprint. The fingerprint includes the Perch path and exact feature bytes, so it can differ even when the same recordings are in each split.
+
+The recorded run has no separate sample assignment digest or ordered class list. The launcher reports `bag_assignments_match` and `class_order_matches` as `null` and explains why in `unavailable_checks`. Equal counts alone cannot establish that the assignments or class order are identical.
+
+## Report and licensing
+
+To rebuild the report, keep [`nips_2016.sty`](nips_2016.sty) beside [`Report.tex`](Report.tex) and run pdfLaTeX twice.
+
+The original project code is provided under the [GNU General Public License, version 3](LICENSE). Competition recordings and the pretrained encoder are distributed by their respective providers under their own terms.
+
+## Use of artificial intelligence
+
+Generative AI tools, including ChatGPT and Codex, were used throughout the project to assist with implementation, debugging, technical discussions and documentation.
+
+A detailed declaration of AI usage and the authors' responsibilities is provided at the end of the [written report](Report.pdf).

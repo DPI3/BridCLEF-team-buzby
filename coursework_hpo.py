@@ -56,10 +56,12 @@ def write_json(path, value):
 
 
 def read_json(path):
+    """Load a saved run configuration or progress record from UTF-8 JSON."""
     return json.loads(Path(path).read_text(encoding="utf8"))
 
 
 def configure_tensorflow():
+    """Request deterministic operations and enable GPU memory growth where available."""
     tf.config.experimental.enable_op_determinism()
     for gpu in tf.config.list_physical_devices("GPU"):
         try:
@@ -109,6 +111,8 @@ def prepare_data(feature_dir, output_dir):
             raise ValueError(f"Section 10 manifest differs for {split}.")
         if split_policy.get("full_export") and set(frame.source) != set(SOURCES):
             raise ValueError(f"Full {split} is missing a recording source.")
+    # Bind each trial to the actual examples, feature hashes, class order
+    # and export settings. Matching split sizes alone cannot establish identity.
     digest = hashlib.sha256()
     for split in SPLITS:
         digest.update(frames[split].to_csv(index=False).encode())
@@ -244,6 +248,8 @@ def prepare_packed(data, root, cache_dir=None, deadline=None):
         check_stop(root, deadline)
         primary, secondary, truth = make_targets(frame, data["classes"])
         lengths = frame.n_windows.to_numpy(dtype=np.int64)
+        # Bag i occupies rows offsets[i] through offsets[i+1] - 1. Storing only
+        # real windows avoids padding the entire dataset to its longest clip.
         offsets = np.concatenate(([0], np.cumsum(lengths)))
         identity = dict(protocol=PROTOCOL, split_hash=data["split_hash"], split=split,
                         examples=len(frame), windows=int(offsets[-1]), dtype="float32")
@@ -279,6 +285,8 @@ def prepare_packed(data, root, cache_dir=None, deadline=None):
                             check_stop(root, deadline)
                         mmap[offsets[i]:offsets[i+1]] = read_example(rows[i], data, primary[i], secondary[i])
                         if (i+1) % 512 == 0 or i+1 == len(frame):
+                            # Flush features before advancing the cursor. A restart can safely
+                            # rewrite rows written after the last recorded position.
                             mmap.flush()
                             write_json(cursor, dict(identity=identity, rows=i+1))
                             write_json(root / "STATUS.json", dict(phase="packing", split=split,
@@ -311,6 +319,8 @@ def loss_weights(arrays, config):
     rating[valid] = config["rating_ratio"] ** (quality - 0.5)
     bag_weights = source * rating
     bag_weights /= bag_weights.mean()  # Avoid a separate change to the loss scale.
+    # Count positive training bags per species. The median sets a typical
+    # frequency and clipping limits the influence of very rare labels.
     positive_counts = arrays["truth"].sum(axis=0).astype(np.float64)
     reference = np.median(positive_counts[positive_counts > 0])
     class_weights = np.clip((reference / np.maximum(positive_counts, 1)) **
@@ -320,6 +330,8 @@ def loss_weights(arrays, config):
 
 def batch_indices(lengths, batch_size, seed, epoch=0, shuffle=False):
     """Shuffle within length buckets, then shuffle complete batches per epoch."""
+    # Derive the order from the epoch as well as the seed so a resumed
+    # epoch can reproduce its batches without replaying earlier epochs.
     rng = np.random.default_rng(np.random.SeedSequence([seed, epoch, 8731]))
     bucket_ids = np.searchsorted(BUCKET_BOUNDARIES, lengths, side="left")
     batches = []
@@ -329,6 +341,8 @@ def batch_indices(lengths, batch_size, seed, epoch=0, shuffle=False):
             indices = rng.permutation(indices)
         else:
             indices = indices[np.argsort(lengths[indices], kind="stable")]
+        # Size each batch for its longest possible bag. A very long recording
+        # can still be processed on its own without dropping windows.
         capacity = min(batch_size, max(1, MAX_PADDED_WINDOWS // int(lengths[indices].max())))
         batches.extend(indices[i:i+capacity] for i in range(0, len(indices), capacity))
     if shuffle:
@@ -360,6 +374,8 @@ def make_dataset(data, split, config, seed, epoch=0, training=False):
                 # If a species is both primary and secondary, primary wins.
                 positive = np.where(a["primary"][indices] > 0, 1.0, config["secondary_weight"])
                 positive = (positive * w_class[None, :]).astype(np.float32)
+                # Pack binary targets and positive weights side by side for the loss.
+                # Keras applies the separate bag weight to the entire example.
                 yield inputs, np.concatenate([truth, positive], axis=1), w_bag[indices]
             else:
                 yield inputs, truth, indices.astype(np.int64)
@@ -392,9 +408,14 @@ class MaskedAttentionPooling(tf.keras.layers.Layer):
 
     def call(self, inputs):
         scores, logits, mask = inputs
+        # Broadcast one validity mask across species. Padding must contribute
+        # neither probability mass in softmax nor a candidate maximum.
         mask = mask[..., None]
         if self.mode == "max":
             return tf.reduce_max(tf.where(mask, scores, tf.zeros_like(scores)), axis=1)
+        # Normalize over time for each species separately. With one valid
+        # window its weight is one, so that bag supplies no gradient to the
+        # attention logits. The score head still learns from its label.
         masked_logits = tf.where(mask, logits, tf.cast(-1e9, logits.dtype))
         weights = tf.nn.softmax(masked_logits, axis=1)
         weights = tf.where(mask, weights, tf.zeros_like(weights))
@@ -423,15 +444,20 @@ class WeightedMultiLabelLoss(tf.keras.losses.Loss):
         self.negative_margin = float(negative_margin)
 
     def call(self, y_true, y_pred):
+        # The loader stores hard labels in the first half and positive-only
+        # multipliers in the second. Clip probabilities before taking logs.
         target, positive_weight = tf.split(tf.cast(y_true, tf.float32), 2, axis=-1)
         p = tf.clip_by_value(tf.cast(y_pred, tf.float32), 1e-7, 1-1e-7)
         positive = -positive_weight * tf.math.log(p)
         if self.loss_type == "asymmetric":
+            # Negatives at or below the margin incur zero loss. Above it, the
+            # focusing factor gives hard false positives more weight than easy ones.
             shifted = tf.maximum(p-self.negative_margin, 0.0)
             factor = tf.pow(shifted, self.negative_gamma) if self.negative_gamma else tf.ones_like(shifted)
             negative = -factor * tf.math.log1p(-shifted)
         else:
             negative = -tf.math.log1p(-p)
+        # Average over species, leaving one loss per bag for Keras to weight.
         return tf.reduce_mean(target*positive + (1-target)*negative, axis=-1)
 
     def get_config(self):
@@ -454,6 +480,8 @@ def build_model(config, n_classes, seed):
         else:
             hidden = tf.keras.layers.Activation(config["activation"], name=f"activation_{i+1}")(hidden)
         hidden = tf.keras.layers.Dropout(config["dropout"], seed=seed+i+1, name=f"dropout_{i+1}")(hidden)
+    # Independent sigmoids allow overlapping calls. The attention head
+    # learns which windows matter for each species within a recording.
     scores = tf.keras.layers.Dense(n_classes, activation="sigmoid", dtype="float32", name="window_scores")(hidden)
     logits = (tf.keras.layers.Dense(n_classes, dtype="float32", name="attention_logits")(hidden)
               if config["pooling"] != "max" else scores)
@@ -462,6 +490,7 @@ def build_model(config, n_classes, seed):
 
 
 def compiled_model(config, n_classes, seed):
+    """Pair the window classifier with the optimizer and loss specified by this trial."""
     model = build_model(config, n_classes, seed)
     optimizer_args = dict(learning_rate=config["learning_rate"], clipnorm=config["clipnorm"])
     if config["optimizer"] == "adamw":
@@ -485,6 +514,7 @@ def session_deadline(hours):
 
 
 def check_stop(root, deadline):
+    """Pause between units of work when a STOP file exists or the time budget expires."""
     stop_file = Path(root) / "STOP"
     if stop_file.exists():
         raise InterruptedError(f"Pause requested by {stop_file}.")
@@ -493,6 +523,7 @@ def check_stop(root, deadline):
 
 
 def learning_rate_at(config, epoch):
+    """Return the learning rate for a one-based epoch across all promotion stages."""
     if config["lr_schedule"] == "cosine":
         # Use the same maximum horizon for every rung, including resumed rungs.
         fraction = (epoch-1) / max(1, MAX_EPOCHS-1)
@@ -501,6 +532,7 @@ def learning_rate_at(config, epoch):
 
 
 def save_checkpoint(model, path):
+    """Save the model and optimizer to a temporary file before replacing the checkpoint."""
     path = Path(path)
     temporary = path.with_name(path.stem + ".tmp.keras")
     model.save(temporary)  # Includes the optimizer and its current state.
@@ -508,6 +540,7 @@ def save_checkpoint(model, path):
 
 
 def prediction_function(model):
+    """Build one inference function for variable batch sizes and bag lengths."""
     @tf.function(input_signature=[tf.TensorSpec((None, None, 1536), tf.float32),
                                   tf.TensorSpec((None, None), tf.bool)])
     def predict(features, mask):
@@ -536,6 +569,8 @@ def train_model(config, data, run_dir, seed, root, deadline, target_epochs, stag
     check_stop(root, deadline)
     tf.keras.backend.clear_session()
     tf.keras.utils.set_random_seed(seed)
+    # Resume from the latest completed epoch, including optimizer state.
+    # Restarting at the best epoch would repeat subsequent training steps.
     model = (tf.keras.models.load_model(run_dir / f"epoch_{state['epoch']:02d}.keras")
              if state["epoch"] else compiled_model(config, len(data["classes"]), seed))
     predict = prediction_function(model)
@@ -564,6 +599,8 @@ def train_model(config, data, run_dir, seed, root, deadline, target_epochs, stag
             bce = all_metrics["binary_crossentropy"]
             if not np.isfinite([train_loss, score, bce]).all():
                 raise FloatingPointError("Non-finite training or validation metric.")
+            # Use the same validation objective for every training loss. Lower
+            # unweighted BCE breaks ties in source-balanced average precision.
             improved = score > state["best_score"] + 1e-12 or (
                 abs(score-state["best_score"]) <= 1e-12 and bce < state["best_bce"])
             save_checkpoint(model, run_dir / f"epoch_{epoch:02d}.keras")
@@ -582,6 +619,8 @@ def train_model(config, data, run_dir, seed, root, deadline, target_epochs, stag
                          learning_rate=lr, seconds=time.monotonic()-started)
             state["history"].append(entry)
             state["epoch"] = epoch
+            # Early stopping requires both the minimum training duration and
+            # a full patience window without a better validation checkpoint.
             state["early_stopped"] = epoch >= MIN_EPOCHS and state["wait"] >= PATIENCE
             write_json(state_file, state)
             pd.DataFrame(state["history"]).to_csv(run_dir / "history.csv", index=False)
@@ -636,10 +675,14 @@ def collect_predictions(predict, data, split, config, seed, root, deadline):
 def evaluate_source(truth, probabilities, source, threshold=THRESHOLD):
     """All models use identical hard targets and unweighted evaluation metrics."""
     positives = truth.sum(axis=0)
+    # AP requires a positive example here. ROC AUC also needs a negative,
+    # so the two macro averages may cover different sets of species.
     ap_eligible = positives > 0
     auc_eligible = ap_eligible & (positives < len(truth))
     ap = [average_precision_score(truth[:, i], probabilities[:, i]) for i in np.flatnonzero(ap_eligible)]
     auc = [roc_auc_score(truth[:, i], probabilities[:, i]) for i in np.flatnonzero(auc_eligible)]
+    # Report decisions at the supplied threshold and at a common 0.5.
+    # AP and ROC AUC above use continuous scores without a decision cutoff.
     p, r, f1, _ = precision_recall_fscore_support(truth, probabilities >= threshold, average="micro", zero_division=0)
     fp, fr, ff, _ = precision_recall_fscore_support(truth, probabilities >= THRESHOLD, average="micro", zero_division=0)
     clipped = np.clip(probabilities.astype(np.float64), 1e-7, 1-1e-7)
@@ -653,6 +696,7 @@ def evaluate_source(truth, probabilities, source, threshold=THRESHOLD):
 
 
 def source_metrics(data, split, truth, probabilities, threshold=THRESHOLD):
+    """Report pooled metrics and separate scores for each source present in the split."""
     frame = data["frames"][split]
     rows = []
     for source in ("all", *SOURCES):
@@ -671,6 +715,7 @@ def balanced_score(metrics, metric):
 
 
 def save_predictions(path, data, split, truth, scores):
+    """Save predictions with their sample IDs and class order for later alignment checks."""
     path = Path(path)
     temporary = path.with_name(path.stem + ".tmp.npz")
     frame = data["frames"][split]
@@ -729,6 +774,8 @@ def run_trial(index, config, seed, data, root, deadline, target_epochs=MAX_EPOCH
                   early_stopped=state["early_stopped"], metrics=state["best_metrics"], score=state["best_score"],
                   training_seconds=float(sum(h["seconds"] for h in state["history"])),
                   last_session_seconds=time.monotonic()-started, test_used=False)
+    # For final evaluation, pair the best checkpoint with the validation
+    # predictions from that same epoch, even if training stopped later.
     if target_epochs == MAX_EPOCHS:
         for original, final in ((f"epoch_{state['best_epoch']:02d}.keras", "best_model.keras"),
                                 (f"val_epoch_{state['best_epoch']:02d}.npz", "val_predictions.npz")):
@@ -789,6 +836,7 @@ BOUNDARY_RULES = {
 
 
 def canonical_config(config):
+    """Normalize inactive parameters so equivalent trials share a configuration."""
     config = dict(config)
     if config["optimizer"] == "adam":
         config["weight_decay"] = 0.0
@@ -805,6 +853,8 @@ def sample_column(spec, count, rng):
         return []
     if isinstance(spec, dict):
         n = count - 1 if spec.get("include_zero") and count > 1 else count
+        # Sample once per equal-width interval before shuffling. This spreads
+        # a small number of trials across the chosen scale.
         positions = (np.arange(n) + rng.random(n)) / n
         if n >= 2:
             positions[0], positions[-1] = 0.0, 1.0
@@ -830,6 +880,8 @@ def sample_column(spec, count, rng):
 def create_search_plan():
     """Four weight, four model and four joint random configurations."""
     rng = np.random.default_rng(SEARCH_SEED)
+    # Index 0 stays fixed. Trials 1-4 vary weights or loss, 5-8 vary
+    # model or optimizer settings, and 9-12 combine both families.
     configs = [dict(BASELINE_CONFIG) for _ in range(13)]
     for names, indices in ((WEIGHT_PARAMETERS, [1, 2, 3, 4, 9, 10, 11, 12]),
                            (MODEL_PARAMETERS, [5, 6, 7, 8, 9, 10, 11, 12])):
@@ -838,6 +890,8 @@ def create_search_plan():
                 continue
             for i, value in zip(indices, sample_column(INITIAL_SPACE[name], len(indices), rng)):
                 configs[i][name] = value
+    # Sample dependent parameters only after the parent choices are known.
+    # For example, the Adam trials do not use AdamW weight decay.
     for name, selected in (("weight_decay", [i for i, c in enumerate(configs) if c["optimizer"] == "adamw"]),
                            ("negative_gamma", [i for i, c in enumerate(configs) if c["loss"] == "asymmetric"]),
                            ("negative_margin", [i for i, c in enumerate(configs) if c["loss"] == "asymmetric"])):
@@ -863,6 +917,7 @@ def create_search_plan():
 
 
 def active_parameter(config, name):
+    """Check whether the chosen optimizer or loss uses this parameter."""
     if name == "weight_decay":
         return config["optimizer"] == "adamw"
     if name in ("negative_gamma", "negative_margin"):
@@ -908,6 +963,7 @@ def boundary_checks(config, space):
 
 
 def local_value(name, spec, config, rng):
+    """Perturb a value on its search scale or choose a nearby discrete alternative."""
     value = config[name]
     if isinstance(spec, dict):
         lo, hi = spec["low"], spec["high"]
@@ -942,6 +998,8 @@ def create_refinement(anchor, space, registry, round_number, local_count):
             return candidates[-1]["index"]
         return None
 
+    # Probe one boundary at a time with the other settings held fixed.
+    # A missing proposal means this bound cannot expand under the search rules.
     for check in checks:
         if check["new_boundary"] is None:
             continue
@@ -974,6 +1032,7 @@ def create_refinement(anchor, space, registry, round_number, local_count):
 
 # %% 4.2 Search summaries and progress
 def summarize_search(root, plots=False):
+    """Gather validation results by epoch budget and list full-budget trials separately."""
     root = Path(root)
     results = [read_json(p) for run in (root / "runs").glob("config_*")
                for p in [*run.glob("rung_*.json"), *run.glob("result.json")]]
@@ -995,6 +1054,8 @@ def summarize_search(root, plots=False):
     temporary = root / "leaderboard.tmp.csv"
     frame.to_csv(temporary, index=False)
     temporary.replace(root / "leaderboard.csv")
+    # Budget denotes the allowed epochs. A full-budget run can finish
+    # earlier if the validation score stops improving.
     full = frame[frame.budget.eq(MAX_EPOCHS)]
     full.to_csv(root / "completed_models.csv", index=False)
     if plots:
@@ -1056,6 +1117,7 @@ class HpoProgress:
         self.refresh("Queued")
 
     def epoch(self, job, stage, epoch, seconds=None):
+        """Update remaining work at epoch start and record timing after saving."""
         index, seed, budget = job
         self.pending[job] = max(0, budget - epoch + int(seconds is None))
         if seconds is not None:
@@ -1069,6 +1131,7 @@ class HpoProgress:
         self.refresh("Between jobs")
 
     def refresh(self, status):
+        """Estimate remaining time from recorded epoch durations and projected promotions."""
         self.bar.n = len(self.completed) + len(self.failed)
         self.bar.total = self.bar.n + len(self.pending) + self.forecast_jobs
         epochs = sum(self.pending.values()) + self.forecast_epochs
@@ -1112,6 +1175,7 @@ def try_trial(index, config, seed, data, root, deadline, budget, stage,
                 lambda epoch, seconds=None: progress.epoch(job, stage, epoch, seconds))
     try:
         result = run_trial(index, config, seed, data, root, deadline, budget, stage, callback)
+    # Propagate a requested pause without marking this configuration as failed.
     except InterruptedError:
         raise
     except Exception as exc:
@@ -1155,6 +1219,8 @@ def run_bracket(candidates, data, root, deadline, stage, progress=None):
                 progress.forecast_epochs += next_count * (future_budget - next_budget)
                 next_budget = future_budget
             progress.register((index, 42, budget) for index in active)
+        # Reuse the saved promotion only for the same ordered candidate list.
+        # This keeps a resumed search on its original path.
         marker = folder / f"promotion_{budget:02d}.json"
         if marker.exists():
             decision = read_json(marker)
@@ -1168,6 +1234,8 @@ def run_bracket(candidates, data, root, deadline, stage, progress=None):
                                progress=progress)
             if result is not None:
                 scores.append(result)
+        # Rank by validation AP averaged equally across the two sources.
+        # A lower configuration index breaks ties deterministically.
         ranked = sorted(scores, key=lambda record:(-record["score"], record["index"]))
         keep = promotion_count(position, len(active))
         promoted = [record["index"] for record in ranked[:keep]]
@@ -1180,6 +1248,8 @@ def run_bracket(candidates, data, root, deadline, stage, progress=None):
     if progress is not None:
         progress.forecast_jobs = progress.forecast_epochs = 0
         progress.register((index, 42, MAX_EPOCHS) for index in active)
+    # Promoted trials resume at their latest completed epoch. The new
+    # budget is a cumulative limit, not a fresh block of training epochs.
     for index in active:
         result = try_trial(index, configs[index], 42, data, root, deadline, MAX_EPOCHS, stage,
                            progress=progress)
@@ -1194,6 +1264,8 @@ def confirm_seeds(full_indices, registry, data, root, deadline, previous_winner=
     root = Path(root)
     configs = {row["index"]:row["config"] for row in registry}
     records = {i:read_json(root / "runs" / f"config_{i:02d}_seed42" / "result.json") for i in set(full_indices)}
+    # Shortlist by seed 42, then vary training seeds on the same split.
+    # The spread measures training variation on this validation set.
     ranked = sorted((r for i,r in records.items() if i != 0), key=lambda r:(-r["score"],r["index"]))
     chosen = sorted(set([0, *(r["index"] for r in ranked[:2]),
                        *([previous_winner] if previous_winner is not None else [])]))
@@ -1210,6 +1282,7 @@ def confirm_seeds(full_indices, registry, data, root, deadline, previous_winner=
         comparison.append(dict(index=index, mean=float(np.mean(scores)),
                                std=float(np.std(scores, ddof=1)) if len(scores)>1 else 0.0,
                                count=len(scores), seed_scores=scores))
+    # Only compare means based on the complete, matched set of seeds.
     complete = [row for row in comparison if row["count"] == len(TRAINING_SEEDS)]
     if not complete:
         raise ValueError("No configuration completed all confirmation seeds.")
@@ -1280,6 +1353,8 @@ def run_search(data, root, hours=TIME_LIMIT_HOURS, deadline=None):
             winner, _ = confirm_seeds(full_indices, registry, data, root, deadline, progress=progress)
         current = registry[winner["index"]]["config"]
         remaining = boundary_checks(current, space)
+        # Use the mean to select a configuration. Fix the deployment seed in
+        # advance to avoid selecting a seed for its unusually high score.
         selection = dict(protocol=PROTOCOL, index=winner["index"], config=current, deployment_seed=42,
                          mean_balanced_ap=winner["mean"], std_balanced_ap=winner["std"],
                          criterion=plan["objective"], split_hash=data["split_hash"],
@@ -1329,6 +1404,8 @@ def controlled_weight_study(data, search_root, hours=TIME_LIMIT_HOURS):
               "The current validation selection will continue. "
               "To expand the search manually, see Section 4.1.", flush=True)
     registry = read_json(search_root / "all_configs.json")
+    # Cross the three two-level weights while keeping the search winner's
+    # architecture, optimizer and loss fixed. This yields eight combinations.
     levels = dict(soundscape_weight=[1.0, 4.0], rating_ratio=[1.0, 0.5],
                   class_balance_power=[0.0, 0.5])
     grid = []
@@ -1357,6 +1434,8 @@ def controlled_weight_study(data, search_root, hours=TIME_LIMIT_HOURS):
         dest = root / "runs" / name
         config = registry[index]["config"]
         if (old / "result.json").exists() and not (dest / "result.json").exists():
+            # Reuse a completed search trial only if its data, settings, seed and
+            # budget match this grid entry. Verify the copied checkpoint separately.
             saved = read_json(old / "result.json")
             if (saved["protocol"] != PROTOCOL or saved["split_hash"] != data["split_hash"]
                     or saved["index"] != index or saved["config"] != config
@@ -1412,6 +1491,8 @@ def controlled_weight_study(data, search_root, hours=TIME_LIMIT_HOURS):
         for index in finalists:
             scores = [measure(index, seed)["score"] for seed in TRAINING_SEEDS]
             comparisons.append(dict(index=index, scores=scores, mean=float(np.mean(scores))))
+        # The first seed screens challengers. The final choice uses mean
+        # validation AP across the matched seeds, before scoring the test set.
         winner = max(comparisons, key=lambda row: row["mean"])
         measure(0, TRAINING_SEEDS[0])  # Part 5 also needs the baseline checkpoint.
         selection = dict(protocol=PROTOCOL, split_hash=data["split_hash"], index=winner["index"],
@@ -1445,8 +1526,8 @@ def select_threshold(data, run_dir, output):
     masks = {source: mask for source, mask in masks.items() if mask.any()}
     subsets = {source: (truth[mask], scores[mask]) for source, mask in masks.items()}
     rows = []
-    # This full grid already covers the allowed open probability interval;
-    # threshold tuning costs inference only, not another training run.
+    # Sweep 0.01 to 0.99 over the saved validation probabilities. No new
+    # model fit or inference pass is needed for these 99 thresholds.
     for step in range(1, 100):
         threshold = step/100
         row = dict(threshold=threshold)
@@ -1455,8 +1536,11 @@ def select_threshold(data, run_dir, output):
             tp = int(np.logical_and(predicted, target).sum())
             denominator = int(predicted.sum()) + int(target.sum())
             row[f"{source}_micro_f1"] = 2*tp/denominator if denominator else 0.0
+        # Each source contributes one micro F1 so the larger clip collection
+        # cannot dominate the threshold chosen for this model.
         row["balanced_micro_f1"] = float(np.mean([row[f"{source}_micro_f1"] for source in subsets]))
         rows.append(row)
+    # Maximize mean F1, then prefer proximity to 0.5 and finally the lower threshold.
     chosen = min(rows, key=lambda r:(-r["balanced_micro_f1"], abs(r["threshold"]-0.5), r["threshold"]))
     pd.DataFrame(rows).to_csv(output, index=False)
     return chosen
@@ -1478,6 +1562,8 @@ def freeze_evaluation_setup(data, root):
     output = root / "final_evaluation"
     output.mkdir(exist_ok=True)
     models = []
+    # Use the same preselected training seed for both models. Each gets
+    # its own validation threshold because their score distributions can differ.
     for index in sorted(set([0, winner])):
         run = root / "runs" / f"config_{index:02d}_seed42"
         record = read_json(run / "result.json")
@@ -1494,6 +1580,8 @@ def freeze_evaluation_setup(data, root):
                            threshold_selection="validation equal-source micro F1"))
     setup = dict(protocol=PROTOCOL, split_hash=data["split_hash"], selected_index=winner,
                  fixed_comparison_threshold=THRESHOLD, models=models, test_used_for_selection=False)
+    # Persist model identities and thresholds before loading test predictions.
+    # Reject any later attempt to reuse this folder with a different setup.
     path = output / "frozen_setup.json"
     if path.exists() and read_json(path) != setup:
         raise ValueError("The frozen evaluation setup changed.")
@@ -1503,11 +1591,13 @@ def freeze_evaluation_setup(data, root):
 
 # %% 5.2 Verify split separation and species coverage
 def audit_final_split(data, root):
+    """Recheck split isolation and save the species coverage used for final scoring."""
     return audit_evaluation_split(data, root, Path(root) / "final_evaluation")
 
 
 # %% 5.3 Evaluate the frozen models
 def evaluate_frozen_models(data, root, setup, hours=TIME_LIMIT_HOURS, deadline=None):
+    """Evaluate the locked checkpoints on each split and collect unweighted metrics."""
     root = Path(root)
     output = root / "final_evaluation"
     deadline = session_deadline(hours) if deadline is None else deadline
@@ -1518,6 +1608,8 @@ def evaluate_frozen_models(data, root, setup, hours=TIME_LIMIT_HOURS, deadline=N
         if hashlib.sha256(checkpoint.read_bytes()).hexdigest() != entry["checkpoint_sha256"]:
             raise ValueError("Frozen checkpoint changed.")
         tf.keras.backend.clear_session()
+        # Inference uses the saved weights only. All models share the same
+        # evaluation metrics regardless of the loss used to train them.
         model = tf.keras.models.load_model(checkpoint, compile=False)
         dest = output / f"config_{index:02d}"
         dest.mkdir(exist_ok=True)
@@ -1527,6 +1619,8 @@ def evaluate_frozen_models(data, root, setup, hours=TIME_LIMIT_HOURS, deadline=N
                 marker = dest / f"{split}_complete.json"
                 files = [dest / f"{split}_{name}" for name in
                          ("metrics.json", "predictions.npz", "species_metrics.csv")]
+                # Reuse a completed split only if all output files exist and its saved
+                # checkpoint, split fingerprint and decision threshold still match.
                 proof = dict(checkpoint=entry["checkpoint_sha256"], split_hash=data["split_hash"],
                              threshold=entry["threshold"])
                 write_json(output / "STATUS.json", dict(phase="evaluating", model=entry["model"], split=split))
@@ -1552,6 +1646,7 @@ def evaluate_frozen_models(data, root, setup, hours=TIME_LIMIT_HOURS, deadline=N
 
 # %% 5.4 Model comparison
 def plot_final_comparison(table, root, setup):
+    """Plot macro AP by split and source, paired species AP and validation F1 curves."""
     output = Path(root) / "final_evaluation"
     order = [entry["model"] for entry in setup["models"]]
 
@@ -1577,6 +1672,8 @@ def plot_final_comparison(table, root, setup):
         winner = next(entry["index"] for entry in setup["models"] if entry["index"] != 0)
         baseline = pd.read_csv(output / "config_00" / "test_species_metrics.csv", dtype={"species":str})
         optimized = pd.read_csv(output / f"config_{winner:02d}" / "test_species_metrics.csv", dtype={"species":str})
+        # Align by source and species rather than CSV row order. Check that
+        # the paired scores refer to the same number of positive examples.
         species = baseline.merge(optimized,on=["source","species"],suffixes=("_baseline","_optimized"),validate="one_to_one")
         if not species.positives_baseline.eq(species.positives_optimized).all():
             raise ValueError("Model test example support differs.")
@@ -1584,6 +1681,8 @@ def plot_final_comparison(table, root, setup):
         species.to_csv(output / "test_species_comparison.csv", index=False)
         fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), sharex=True, sharey=True)
         for ax, source in zip(axes,SOURCES):
+            # Omit species without positives. Mark low support because a single
+            # positive interval can strongly affect AP for a rare species.
             subset = species[species.source.eq(source)&species.positives_baseline.gt(0)]
             for low, color, label in [(False,"#2166ac","At least 5 positives"),(True,"#e69528","1–4 positives")]:
                 chosen = subset.positives_baseline.lt(5) == low
@@ -1611,6 +1710,7 @@ def plot_final_comparison(table, root, setup):
 
 # %% 5.5 Final comparison
 def final_evaluation(data, root, test_audit_confirmed=False, hours=TIME_LIMIT_HOURS, deadline=None):
+    """Freeze the validation choices, audit the split and report the held-out comparison."""
     if not test_audit_confirmed:
         raise ValueError("Review the evaluation protocol before enabling the final test.")
     root = Path(root)
@@ -1620,6 +1720,8 @@ def final_evaluation(data, root, test_audit_confirmed=False, hours=TIME_LIMIT_HO
     try:
         table = evaluate_frozen_models(data, root, setup, hours, deadline)
         plot_final_comparison(table, root, setup)
+        # Recheck that the selected checkpoints and thresholds still match
+        # the setup recorded before evaluation.
         assert setup == freeze_evaluation_setup(data, root)
         write_json(output / "STATUS.json", dict(phase="complete", models=len(setup["models"]),
             metric_rows=len(table), test_used_for_selection=False, checkpoints_unchanged=True))
