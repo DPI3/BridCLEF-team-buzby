@@ -20,24 +20,10 @@ Team Buzby, Budapest University of Technology and Economics}
 \raggedbottom
 
 \begin{abstract}
-The objective of this design is to design and deploy a system for recognizing wildlife in five-second soundscapes, originally it was
-a kaggle challenge but we solved as a major term project. BirdCLEF+ 2026 asks which of 234 species are audible in each five-second soundscape interval. 
-Training recordings frequently identify a species without specifying when it calls. We encode each window with frozen Perch v2 and use species-specific 
-attention to learn from recording-level labels. We compare an equally weighted baseline with a model selected by validation average precision, giving equal
-importance to clips and annotated soundscapes. The selected model uses asymmetric loss and upweights annotated soundscapes and rare positive labels. On the 
-local held-out soundscapes, macro average precision rose from 0.5407 to 0.5494 and macro ROC AUC from 0.8295 to 0.8505. Micro F1 fell from 0.6010 to 0.5610 
-at the models' respective validation-selected thresholds. The tested pipeline ran from fresh downloads through held-out evaluation. 
-The soundscape test containsten recordings, which limits the precision of source-specific conclusions.
+BirdCLEF+ 2026 asks which of 234 species are audible in each five-second soundscape interval. Training recordings frequently identify a species without specifying when it calls. We encode each window with frozen Perch v2 and use species-specific attention to learn from recording-level labels. We compare an equally weighted baseline with a model selected by validation average precision, giving equal importance to clips and annotated soundscapes. The selected model uses asymmetric loss and upweights annotated soundscapes and rare positive labels. On the local held-out soundscapes, macro average precision rose from 0.5407 to 0.5494 and macro ROC AUC from 0.8295 to 0.8505. Micro F1 fell from 0.6010 to 0.5610 at the models' respective validation-selected thresholds. The tested pipeline ran from fresh downloads through held-out evaluation. The soundscape test contains ten recordings, which limits the precision of source-specific conclusions.
 
 \medskip\noindent\textbf{Kivonat.}
-A projekt célja egy olyan rendszer megtervezése és üzembe helyezése, amely ötmásodperces hangfelvételek alapján felismeri a vadon élő állatokat. Eredetileg 
-egy Kaggle-verseny volt, de mi féléves nagy házi feladatként oldottuk meg. A BirdCLEF+ 2026 versenyen öt másodperces hangrészletekről kell megállapítani, 
-hogy a 234 vizsgált faj közül melyek hallhatók bennük. A tanítófelvételek címkéi sokszor csak a faj jelenlétét jelzik a teljes felvételen. A hangablakokat a
- rögzített Perch v2 modellel alakítottuk számszerű jellemzőkké, majd fajonként tanult figyelmi súlyokkal egyesítettük őket. A modellválasztáskor az önálló 
- hangfelvételek és az annotált hangképek azonos súlyt kaptak. A kiválasztott modell aszimmetrikus veszteséget használt, és nagyobb súlyt adott a hangképeknek 
- és a ritka fajok pozitív példáinak. A helyi teszt hangképein a fajonként átlagolt AP 0,5407-ről 0,5494-re, a ROC AUC 0,8295-ről 0,8505-re nőtt. A modellekhez 
- külön, validáción választott döntési küszöböknél a mikro-F1 0,6010-ról 0,5610-ra csökkent. A teljes folyamat friss letöltéstől a tesztig lefutott. A hangképes 
- teszt tíz felvételt tartalmaz, ami korlátozza az eredmények általánosíthatóságát.
+A BirdCLEF+ 2026 versenyen öt másodperces hangrészletekről kell megállapítani, hogy a 234 vizsgált faj közül melyek hallhatók bennük. A tanítófelvételek címkéi sokszor csak a faj jelenlétét jelzik a teljes felvételen. A hangablakokat a rögzített Perch v2 modellel alakítottuk számszerű jellemzőkké, majd fajonként tanult figyelmi súlyokkal egyesítettük őket. A modellválasztáskor az önálló hangfelvételek és az annotált hangképek azonos súlyt kaptak. A kiválasztott modell aszimmetrikus veszteséget használt, és nagyobb súlyt adott a hangképeknek és a ritka fajok pozitív példáinak. A helyi teszt hangképein a fajonként átlagolt AP 0,5407-ről 0,5494-re, a ROC AUC 0,8295-ről 0,8505-re nőtt. A modellekhez külön, validáción választott döntési küszöböknél a mikro-F1 0,6010-ról 0,5610-ra csökkent. A teljes folyamat friss letöltéstől a tesztig lefutott. A hangképes teszt tíz felvételt tartalmaz, ami korlátozza az eredmények általánosíthatóságát.
 \end{abstract}
 
 \section{Introduction}
@@ -86,14 +72,19 @@ For window \(t\), a dense layer maps \(x_t\in\mathbb R^{1536}\) to 128 ReLU acti
 The sigmoid acts independently on each species. Several scores can therefore be high in the same window. The attention weights for a species sum to one over valid windows. The mask excludes padding from that sum and from the maximum pooling option. For multi-window bags, both projections can receive gradients from the bag-level loss. For single-window bags, the attention weight is necessarily one, and the attention logits receive no gradient from that example. The score projection and shared hidden layers remain trainable. The attention weights describe the model's allocation of credit within a clip, and interpreting them as call timestamps would require independent timestamp labels.
 
 \section{Implementation}
-\subsection{Data acquisition, preprocessing and split}
-The notebook downloads the BirdCLEF+ 2026 data and the frozen Perch v2 SavedModel with KaggleHub. The taxonomy fixes the order of the 234 outputs. A clip's target is the union of its primary and secondary labels; all other species are treated as negatives, although some audible species may be unlabelled. Clips shorter than two seconds are excluded. Each clip is decoded as mono, resampled to 32\,kHz and cut into five-second windows, with the last window zero-padded. Each annotated soundscape interval is sliced at the native sample rate before resampling and forms its own bag. Every 160,000-sample window is divided by the greater of its peak amplitude and \(10^{-6}\) before encoding.
+\subsection{Data acquisition and preprocessing}
+The notebook downloads the BirdCLEF+ 2026 competition data and the frozen Perch v2 SavedModel using KaggleHub. The competition files include training clips, soundscape recordings, interval annotations, training metadata and a taxonomy. The taxonomy fixes the order of the 234 output coordinates. Clip metadata identifies a primary label and may list secondary labels. We retain both indicators so training can vary their relative positive-label weight. The reference targets take the union of those indicators. Within a bag, a species present in both fields contributes one positive target. The remaining coordinates are treated as negatives when computing the loss and metrics. In practice, some audible species may be unlabelled.
 
-Bags from the same recording or with byte-identical cached embeddings are joined into connected groups (35,163 groups from 35,918 bags), and each group is assigned to one split. The allocator targets 70/15/15 by bag count within each source, places groups with rare labels first, keeps every species in training, and then moves or swaps whole groups to improve evaluation coverage. Seven such repairs raised the number of species present in all three partitions from 199 to 206. Only labels and bag counts drive these choices. The audit found zero overlap across partitions by bag, recording, group and feature fingerprint (Table~\ref{tab:split}). Site and date are not grouping keys, so the splits are not spatially independent~\cite{roberts}.
+Clips shorter than two seconds are excluded. Each retained clip is decoded as mono audio, resampled to 32\,kHz and partitioned into consecutive five-second windows. The final partial window is right-padded with zeros. For a soundscape, the annotated interval is sliced in native sample coordinates before resampling, and each annotated interval becomes an independent supervision example. The bag retains the original recording identifier for split assignment. Unannotated soundscape intervals are outside the supervised dataset. For both sources, the encoder input is 160,000 samples per window and is divided by the greater of its maximum absolute amplitude and \(10^{-6}\). The encoder produces one float32 vector per window.
+
+\subsection{Grouped data split and coverage}
+The splitting unit is a group of related bags. A recording identifier links all annotated intervals taken from the same soundscape file. An exact match of the shape and bytes of two cached embedding arrays also links their bags. Taking connected components enforces both rules even when one link indirectly connects several bags. Each resulting group is assigned to one split. With the recorded settings, this yielded 35,163 groups from 35,918 bags. The largest group contained 12 bags and 78 embedding fingerprints were shared by multiple bags.
+
+The allocation targets 70/15/15 by bag count within each source. A group is described by source bag counts and species-presence counts across its bags. The allocator considers groups with rare labels early and chooses assignments based on deviations from the target counts. It preserves training coverage and refines the allocation through moves or swaps of whole groups. Seven rare-coverage repairs increased the number of species present in all three partitions from 199 to 206. The analysis uses only label support and bag counts for these choices. Evaluation predictions do not enter the allocation.
 
 \begin{table}[!htbp]
 \centering
-\caption{Prepared splits. Positive species pool both sources within each partition.}
+\caption{Prepared splits. Bags count annotation units. Soundscape recordings count distinct files among those units. Positive species counts pool the sources within each partition.}
 \label{tab:split}
 \begin{tabular}{lrrrrr}
 \toprule
@@ -105,25 +96,58 @@ Test & 5,223 & 113 & 37,300 & 10 & 208\\
 \bottomrule
 \end{tabular}
 \end{table}
+Table~\ref{tab:split} shows the resulting source mix. The audit found zero overlap across partitions by bag identifier, recording identifier, group identifier and exact feature fingerprint. Site, date and source URL are outside the grouping rule. Recordings collected in similar environments can therefore remain in separate splits. Spatially structured validation would address a different question about transfer to independent sites~\cite{roberts}. The group constraints also make a per-species ratio of 70/15/15 unattainable for some species. We report the number of eligible species with each macro metric to make that restriction visible.
 
-\subsection{Training}
-Earlier exploratory experiments with linear and nonlinear heads, max pooling and attention led to the single 128-unit attention model used as the baseline, so the HPO gains below are incremental over an informed baseline. Feature arrays are packed into memory-mapped files and bags are bucketed by length, with at most eight bags and 2,048 padded windows per batch. The baseline uses BCE and Adam~\cite{adam} (learning rate \(10^{-3}\), gradient norm limit one) with equal weights for all bags and labels. Both losses fit the per-bag form
+\subsection{Batching, objective and baseline training}
+The baseline architecture was selected through earlier exploratory experiments comparing linear and nonlinear classifiers, max pooling and species-specific attention. These experiments led us to adopt a single 128-unit hidden layer with species-specific attention pooling. For the formal evaluation, we retrained this architecture using unweighted binary cross-entropy on the fixed data split. Consequently, the reported HPO gains represent incremental improvements over an already experimentally informed baseline.
+
+Before training, the notebook packs the verified feature arrays into memory-mapped split files. Bags retain their original windows and are bucketed by length to limit batch padding. The reference and selected configurations use at most eight bags and a cap of 2,048 padded windows per batch. Within a training epoch, bag order within buckets and the order of batches are seeded. The batch mask identifies valid windows for Equation~\ref{eq:pool}.
+
+The baseline uses ordinary binary cross-entropy, Adam~\cite{adam} with learning rate \(10^{-3}\), a gradient norm limit of one and constant learning rate. It gives equal weight to all bags, ratings and positive labels. The baseline and the selected asymmetric loss fit the same per-bag formulation
 \begin{equation}
  L_i=-\frac{\widetilde w_i}{234}\sum_{c=1}^{234}
  \big[v_{ic}y_{ic}\log p_{ic}+(1-y_{ic})g(p_{ic})\big],
  \label{eq:loss}
 \end{equation}
-where \(p_{ic}\) is the pooled score from Equation~\ref{eq:pool}. For BCE, \(g(p)=\log(1-p)\); for asymmetric loss~\cite{asl}, \(g(p)=q^{\gamma}\log(1-q)\) with \(q=\max(p-m,0)\), which down-weights easy negatives and ignores those at or below the margin \(m\). The bag weight \(\widetilde w_i\) combines a soundscape multiplier and a rating multiplier \(r^{s-1/2}\) with \(s=(\operatorname{clip}(\text{rating},0.5,5)-0.5)/4.5\), where \(r\) is the weight ratio between ratings 5 and 0.5 (missing ratings and soundscapes use one), normalized to mean one on training data. Positive terms receive the class multiplier \(v_{ic}=\operatorname{clip}((m_{\mathrm{med}}/\max(1,n_c))^\beta,0.25,8)\), where \(n_c\) counts positive training bags, \(m_{\mathrm{med}}\) is the median nonzero count and \(\beta\) is the rare-class exponent. All trials are judged by the source-balanced objective \(J\), the mean of the clip and soundscape validation macro AP. We keep the epoch with the highest \(J\) (ties: lower validation BCE); runs last at most 20 epochs and stop after four epochs without improvement.
+where \(p_{ic}\) is the pooled score from Equation~\ref{eq:pool}. For BCE, \(g(p)=\log(1-p)\). For asymmetric loss, \(g(p)=q_-^{\gamma_-}\log(1-q_-)\) with \(q_-=\max(p-m_-,0)\)~\cite{asl}. The selected loss uses \(\gamma_-=1\) and \(m_-=0.02\). This reduces the negative penalty for low-scoring examples, especially when they fall below the margin. The implementation clips probabilities to \([10^{-7},1-10^{-7}]\) inside the logarithms. The bag weight \(\widetilde w_i\) is the product of a source multiplier and a rating multiplier, normalized by the mean over the training set. Positive terms receive a class multiplier
+\(\operatorname{clip}((m/\max(1,n_c))^\beta,0.25,8)\), where \(n_c\) is the number of positive training bags, \(m\) is the median nonzero count, and \(\beta\) is the rare-class exponent. An additional multiplier can apply to secondary-only positives. In the chosen model it equals one. Rating uses a log-linear multiplier \(w_{\mathrm{rating}}=r^{q_{\mathrm{rating}}-1/2}\) with \(q_{\mathrm{rating}}=(\operatorname{clip}(\text{rating},0.5,5)-0.5)/4.5\), where \(r\) is the weight ratio between ratings 5 and 0.5. Zero and missing clip ratings use multiplier one. Soundscape bags use their source multiplier and a rating multiplier of one.
+
+Source weights determine the contributions to training loss. The source-balanced validation objective instead averages two independently computed macro AP scores. This arrangement allows the optimizer to train with a chosen balance of examples while all trials are judged on the same criterion. We checkpoint the epoch with highest balanced validation AP and break ties by lower unweighted validation BCE. Each run has at most 20 epochs and can stop after four epochs without improvement once the minimum of four epochs has been reached.
 
 \subsection{Hyperparameter optimization}
 \label{sec:hpo}
-Twelve random configurations~\cite{random} vary the network and optimizer (1--3 layers of 64--512 units, activation, LayerNorm, dropout, pooling, batch size, log-scaled learning rate, Adam/AdamW~\cite{adamw}, schedule), the training weights and loss (soundscape, secondary, rating and rare-class weights, BCE or asymmetric loss), or both. A single successive-halving bracket inspired by Hyperband~\cite{hyperband} trains all twelve for four epochs and promotes four to eight, two to sixteen and then to 20 epochs: 88 candidate-epochs instead of 240. Two refinement rounds probed the neighbourhood of the leaders and extended ranges that reached a boundary, such as the rare-class exponent from 0.5 to 0.75.
+The source-balanced objective \(J\) is the mean of the audio-clip and soundscape validation macro AP values. Within a source, each species with an annotated positive receives equal weight. The search uses the complete training set for every epoch. Its budget therefore varies exposure to training epochs while keeping the population of rare species and individual recordings constant.
 
-The baseline and the two best candidates were repeated with seeds 42, 43 and 44. Mean \(J\) was 0.77230 for the baseline, 0.77921 for the runner-up and 0.78339 for the winner (standard deviations 0.00904, 0.00343 and 0.01262). The winner kept the baseline architecture and optimizer and used asymmetric loss (\(\gamma=1\), \(m=0.02\)) with soundscape weight 8, rating ratio 4 and rare-class exponent 0. A controlled \(2^3\) study then varied these three weights with everything else fixed (Table~\ref{tab:weights}). Rare-class weighting increased \(J\) in three of four matched comparisons, by 0.0175 and 0.0159 at fourfold soundscape weight, while the effect of the rating ratio depended on the other weights. The best row (4, 0.5, 0.5) scored 0.78660 versus 0.77513 for the search winner at seed 42 and beat it on two of three seeds, raising mean \(J\) from 0.78339 to 0.78593; the reversal on seed 44 shows that this margin is sensitive to training variation. Overall, optimization raised mean validation \(J\) by 0.01363 over the baseline.
+\begin{table}[!htbp]
+\centering\small
+\caption{Initial search ranges. Weight decay is active with AdamW. Negative focusing and margin are active with asymmetric loss.}
+\label{tab:space}
+\begin{tabular}{ll}
+\toprule
+Parameter & Initial choices or range\\
+\midrule
+Hidden layers and width & 1--3 layers, 64/128/256/512 units\\
+Activation and normalization & ReLU/leaky ReLU/Swish, none/LayerNorm\\
+Dropout and pooling & 0--0.5, attention/maximum/equal blend\\
+Batch size and learning rate & 8/16/32/64, \(10^{-4}\)--\(3\cdot 10^{-3}\) on a log scale\\
+Optimizer and schedule & Adam/AdamW, constant/cosine decay\\
+AdamW decay & 0 or \(10^{-6}\)--\(10^{-3}\) on a log scale\\
+Soundscape and secondary-only weights & 1/4/8/16/32/48, 0.25/0.5/1/1.5/2\\
+High-to-low rating ratio and rare-class exponent & 0.25/0.5/1/2/4, 0/0.25/0.5\\
+Loss, negative focusing and margin & BCE/asymmetric, 1/2/4, 0/0.02/0.05\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The 12 initial samples are grouped into four weight/loss configurations, four model/optimizer configurations and four joint configurations. The other parameter family stays at baseline in each of the first two groups. This design allocates some trials to each type of change and some to interactions between them. The sampling follows the rationale for random search~\cite{random}, with log-scaled learning rates and conditional parameters for AdamW and asymmetric loss~\cite{adamw,asl}. Table~\ref{tab:space} gives the initial ranges. These trials compare complete configurations. A low score can result from interactions or slow initial learning, so the coarse rankings provide limited evidence about individual parameters.
+
+Successive halving uses one bracket inspired by Hyperband~\cite{hyperband}. Twelve candidates receive up to four epochs, four continue to eight and two continue to sixteen before the full 20-epoch budget. The maximum initial bracket cost is \(12(4)+4(8-4)+2(16-8)+2(20-16)=88\) candidate-epochs, before early stopping. Training every initial candidate for 20 epochs would cost 240. This comparison excludes the reference, refinement and seed-confirmation runs. Two refinement rounds examined the neighborhood of leading configurations. The procedure can extend a range when a leading value reaches a tested boundary, subject to physical and compute limits. For example, the rare-class exponent was extended from 0.5 to 0.75. A one-layer lower bound remained in the planned architecture family.
+
+The baseline and the two strongest candidates were confirmed on seeds 42, 43 and 44 with the same split. This measures training variation across seeds for that particular validation set. The ranking used mean \(J\) and fixed seed 42 for deployment. Mean validation scores were 0.77230 for the baseline, 0.77921 for the runner-up and 0.78339 for the best candidate in this stage. Their sample standard deviations across seeds were 0.00904, 0.00343 and 0.01262, respectively. Three seeds help identify unstable rankings but provide limited precision about those differences.
 
 \begin{table}[!htbp]
 \centering
-\caption{Controlled weight study (seed 42, asymmetric loss, architecture fixed). Values are source-balanced validation macro AP \(J\).}
+\caption{Controlled weight study on seed 42, with the architecture and other training parameters fixed. Values are source-balanced validation macro AP.}
 \label{tab:weights}
 \begin{tabular}{rrrr}
 \toprule
@@ -136,13 +160,18 @@ Soundscape weight & Rating ratio & Rare exponent 0 & Rare exponent 0.5\\
 \bottomrule
 \end{tabular}
 \end{table}
+The original search winner used a soundscape weight of 8, a rating ratio of 4 and a rare-class exponent of 0. The controlled weight study selected values of 4, 0.5 and 0.5, respectively, while retaining the same architecture, optimizer and asymmetric loss. The architecture matches the BCE baseline. In Table~\ref{tab:weights}, rare-class weighting increased \(J\) in three of four matched comparisons. At fourfold soundscape weight the gains were 0.0175 and 0.0159. The effect of reducing the rating ratio varied with the other weights. As rating is observational, these results cannot identify the acoustic properties behind the differences.
+
+At seed 42, the best grid row scored 0.78660 versus 0.77513 for the original search winner. The selected configuration outperformed the original search winner in two of the three training seeds. Its mean validation score increased by 0.00254, from 0.78339 to 0.78593. The reversal observed with seed 44 suggests that the improvement is sensitive to training variability. Additional repetitions would be required to establish the consistency of this advantage.
+
+Across the three training seeds, the complete optimization procedure increased mean validation \(J\) from 0.77230 to 0.78593, corresponding to an absolute improvement of 0.01363 over the baseline.
 
 \subsection{Train, validation and test evaluation}
-Table~\ref{tab:pooled} reports unweighted BCE, macro AP and macro ROC AUC for both seed-42 checkpoints, pooling the sources. The selected model has higher BCE in every partition but higher validation and test AP; BCE penalizes score magnitudes, whereas AP depends only on ranking. Both models show a large train-to-test AP drop. Because most examples are clips, the pooled test AP barely changes, and the soundscape result must be read separately (Section~\ref{sec:test}). Macro AP needs a positive and ROC AUC needs both labels in a class, so the eligible species are reported with each metric. With the models frozen, one global threshold per model was chosen on validation by scanning 0.01--0.99 to maximize the mean of clip and soundscape micro F1~\cite{threshold}, giving 0.37 for the baseline and 0.59 for the selected model.
+Table~\ref{tab:pooled} shows unweighted BCE, macro AP and macro ROC AUC for both frozen checkpoints. Pooled scores combine the sources before calculating each class's metric. Unweighted BCE averages over bags and species and is directly comparable across training objectives. The selected model has higher unweighted BCE in all three partitions, alongside higher pooled validation and test AP. The metrics reflect different properties. BCE penalizes score magnitudes relative to the labels, while AP depends on ranking. The large train-to-test AP drop in both models illustrates the gap between fitting the observed labels and transferring to held-out recordings. The pooled test score changes little because most local examples are clips. A source-specific comparison is needed to read the soundscape result.
 
 \begin{table}[!htbp]
 \centering
-\caption{Pooled bag metrics for the seed-42 checkpoints, computed with the same targets and unweighted BCE for both models.}
+\caption{Pooled bag metrics for the seed-42 checkpoints. Evaluation uses the same targets, bags and unweighted BCE for both models.}
 \label{tab:pooled}
 \begin{tabular}{lrrrrrr}
 \toprule
@@ -157,8 +186,9 @@ Test & 0.00565 & 0.00701 & 0.82316 & 0.82529 & 0.98692 & 0.98825\\
 \end{tabular}
 \end{table}
 
+AP summarizes precision as recall increases. ROC AUC measures how often a positive is ranked above a negative, with half credit for ties. AP requires annotated positives and ROC AUC requires both label values, so the eligible class set can differ across splits and sources. The evaluation reports support with the metric. After freezing the training settings, we selected one global threshold per model by scanning 0.01 to 0.99 in 0.01 steps on validation~\cite{threshold}. The criterion was the mean of the audio and soundscape micro F1, with ties resolved by proximity to 0.5. The resulting thresholds were 0.37 for the baseline and 0.59 for the selected model. Micro F1 combines true positives, false positives and false negatives across species. Infrequent species can therefore contribute little to it even when their per-class ranking improves.
+
 \section{Testing and external deployment}
-\label{sec:test}
 The local held-out results in Table~\ref{tab:test} use 113 annotated soundscape intervals and 36 eligible species. Relative to the baseline, soundscape macro AP rose by 0.00878 and ROC AUC by 0.02094. Soundscape BCE improved from 0.06504 to 0.04877. At the thresholds selected on validation, precision decreased from 0.83036 to 0.70498 and recall changed from 0.47089 to 0.46582. The ranking gain therefore coincided with lower F1 at the chosen operating points. At the fixed threshold of 0.5, the F1 difference was smaller. Local clip macro AP changed from 0.86296 to 0.86056. The comparison uses the full selected training configuration, so its gains combine the effects of the loss and several weight changes.
 
 \begin{table}[!htbp]
